@@ -77,6 +77,9 @@ without versioned build metadata and its checksum.
 
 ## Kubernetes package validation
 
+The renderer resolves symbolic links before it checks output paths. Inside the project, only `dist/` can contain rendered output.
+The renderer rejects output paths that would replace the project or Kubernetes sources.
+
 Render the portable Kubernetes package with an immutable image digest, registry
 access mode, fully qualified host, IngressClass, and TLS Secret name. Replace
 the synthetic values before a live operation:
