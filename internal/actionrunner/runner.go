@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -25,7 +24,7 @@ type Request struct {
 	DependsOn []string        `json:"depends_on,omitempty"`
 }
 
-// Outcome is an auditable terminal or uncertain result.
+// Outcome is a durable terminal or uncertain result.
 type Outcome struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -39,6 +38,8 @@ type Handler interface {
 	Authorize(context.Context, Request) error
 	Execute(context.Context, Request) error
 }
+
+// Registry makes each registered action available without a separate enable switch.
 type Registry map[string]Handler
 
 // Runner persists action identity and outcome in SQLite.
@@ -58,8 +59,29 @@ func Open(ctx context.Context, path string, registry Registry) (*Runner, error) 
 		return nil, fmt.Errorf("open action journal: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	for _, q := range []string{`PRAGMA journal_mode=WAL`, `PRAGMA busy_timeout=5000`, `CREATE TABLE IF NOT EXISTS action_runs (id TEXT PRIMARY KEY, name TEXT NOT NULL, request_hash TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('running','succeeded','rejected','failed','uncertain')), reason TEXT NOT NULL, updated_at TEXT NOT NULL)`} {
-		if _, err = db.ExecContext(ctx, q); err != nil {
+	statements := []string{
+		`PRAGMA busy_timeout=5000`,
+		`PRAGMA journal_mode=WAL`,
+		`CREATE TABLE IF NOT EXISTS action_runs (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			request_hash TEXT NOT NULL,
+			status TEXT NOT NULL CHECK(status IN ('running','succeeded','rejected','skipped','uncertain')),
+			reason TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS action_audit (
+			id INTEGER PRIMARY KEY,
+			request_index INTEGER NOT NULL,
+			action_id TEXT NOT NULL,
+			name TEXT NOT NULL,
+			status TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
+	}
+	for _, statement := range statements {
+		if err := execWithBusyRetry(ctx, db, statement); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("initialize action journal: %w", err)
 		}
@@ -67,171 +89,256 @@ func Open(ctx context.Context, path string, registry Registry) (*Runner, error) 
 	return &Runner{db: db, registry: registry, now: time.Now}, nil
 }
 
+func execWithBusyRetry(ctx context.Context, db *sql.DB, statement string) error {
+	backoff := 10 * time.Millisecond
+	for attempt := 0; ; attempt++ {
+		_, err := db.ExecContext(ctx, statement)
+		if err == nil || !isSQLiteBusy(err) || attempt == 9 {
+			return err
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		backoff *= 2
+	}
+}
+
+func isSQLiteBusy(err error) bool {
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "database is locked") || strings.Contains(message, "sqlite_busy")
+}
+
 // Close closes the journal.
 func (r *Runner) Close() error { return r.db.Close() }
 
-// Run processes independent actions and gates dependent actions on prerequisite success.
+// Run validates the full dependency graph, then executes independent actions.
 func (r *Runner) Run(ctx context.Context, requests []Request) []Outcome {
-	out := make([]Outcome, len(requests))
-	positions := make(map[string]int, len(requests))
-	for i, q := range requests {
-		out[i] = Outcome{ID: q.ID, Name: q.Name, Status: "rejected", Reason: "invalid or duplicate action identity"}
-		if q.ID != "" {
-			if _, ok := positions[q.ID]; !ok {
-				positions[q.ID] = i
-			} else {
-				positions[q.ID] = -1
+	outcomes := make([]Outcome, len(requests))
+	positions := make(map[string][]int, len(requests))
+	hashes := make([]string, len(requests))
+	valid := make([]bool, len(requests))
+
+	for i, request := range requests {
+		outcomes[i] = Outcome{ID: request.ID, Name: request.Name}
+		positions[request.ID] = append(positions[request.ID], i)
+		hash, err := requestHash(request)
+		if strings.TrimSpace(request.ID) == "" || strings.TrimSpace(request.Name) == "" || err != nil {
+			reason := "action ID and name are required"
+			if err != nil {
+				reason = "request is not valid JSON"
 			}
-		}
-	}
-	for i, q := range requests {
-		if q.ID == "" || q.Name == "" || positions[q.ID] != i {
+			outcomes[i] = Outcome{ID: request.ID, Name: request.Name, Status: "rejected", Reason: reason}
+			if !r.audit(ctx, i, request, outcomes[i]) {
+				outcomes[i].Status, outcomes[i].Reason = "uncertain", "action outcome could not be audited"
+			}
 			continue
 		}
-		if err := validateDeps(q, positions); err != nil {
-			out[i].Reason = err.Error()
+		hashes[i], valid[i] = hash, true
+	}
+
+	for id, indices := range positions {
+		if id == "" || len(indices) < 2 {
+			continue
+		}
+		for _, i := range indices {
+			valid[i] = false
+			outcomes[i] = Outcome{ID: requests[i].ID, Name: requests[i].Name, Status: "rejected", Reason: "duplicate action ID"}
+			if !r.audit(ctx, i, requests[i], outcomes[i]) {
+				outcomes[i].Status, outcomes[i].Reason = "uncertain", "action outcome could not be audited"
+			}
 		}
 	}
+
+	cycles := findCycles(requests, positions, valid)
+	for i, request := range requests {
+		if !valid[i] {
+			continue
+		}
+		if cycles[i] {
+			outcomes[i] = r.record(ctx, request, hashes[i], Outcome{ID: request.ID, Name: request.Name, Status: "skipped", Reason: "dependency cycle"})
+			valid[i] = false
+			continue
+		}
+		for _, dependency := range request.DependsOn {
+			indices := positions[dependency]
+			if len(indices) != 1 || !valid[indices[0]] {
+				outcomes[i] = r.record(ctx, request, hashes[i], Outcome{ID: request.ID, Name: request.Name, Status: "skipped", Reason: "invalid dependency graph"})
+				valid[i] = false
+				break
+			}
+		}
+	}
+
 	visited := make([]bool, len(requests))
-	visiting := make([]bool, len(requests))
-	var run func(int)
-	run = func(i int) {
-		if visited[i] || i < 0 {
+	var execute func(int)
+	execute = func(i int) {
+		if visited[i] || !valid[i] {
 			return
 		}
-		q := requests[i]
-		if positions[q.ID] != i {
-			return
-		}
-		if visiting[i] {
-			out[i].Reason = "dependency cycle"
-			visited[i] = true
-			return
-		}
-		visiting[i] = true
-		for _, dep := range q.DependsOn {
-			j, ok := positions[dep]
-			if !ok || j < 0 {
-				out[i].Reason = "invalid dependency"
-				visited[i] = true
-				visiting[i] = false
-				return
-			}
-			run(j)
-			if out[j].Status != "succeeded" {
-				out[i].Reason = "dependency " + dep + " did not succeed"
-				visited[i] = true
-				visiting[i] = false
-				return
-			}
-		}
-		if out[i].Reason != "invalid or duplicate action identity" && out[i].Reason != "" {
-			visited[i] = true
-			visiting[i] = false
-			return
-		}
-		out[i] = r.runOne(ctx, q)
 		visited[i] = true
-		visiting[i] = false
+		request := requests[i]
+		for _, dependency := range request.DependsOn {
+			dependencyIndex := positions[dependency][0]
+			execute(dependencyIndex)
+			if outcomes[dependencyIndex].Status != "succeeded" {
+				outcomes[i] = r.record(ctx, request, hashes[i], Outcome{
+					ID: request.ID, Name: request.Name, Status: "skipped",
+					Reason: "dependency " + dependency + " did not succeed",
+				})
+				return
+			}
+		}
+		outcomes[i] = r.runOne(ctx, request, hashes[i])
 	}
 	for i := range requests {
-		run(i)
+		execute(i)
 	}
-	return out
+	return outcomes
 }
-func validateDeps(q Request, positions map[string]int) error {
-	seen := map[string]bool{}
-	for _, d := range q.DependsOn {
-		if d == q.ID || seen[d] {
-			return errors.New("invalid dependency graph")
-		}
-		seen[d] = true
-		if _, ok := positions[d]; !ok {
-			return errors.New("invalid dependency graph")
-		}
+
+func requestHash(request Request) (string, error) {
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		return "", err
 	}
-	return nil
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:]), nil
 }
-func (r *Runner) runOne(ctx context.Context, q Request) Outcome {
-	result := Outcome{ID: q.ID, Name: q.Name, Status: "rejected"}
-	h, ok := r.registry[q.Name]
+
+func findCycles(requests []Request, positions map[string][]int, valid []bool) []bool {
+	cycles := make([]bool, len(requests))
+	state := make([]uint8, len(requests))
+	stack := make([]int, 0, len(requests))
+	var visit func(int)
+	visit = func(i int) {
+		if !valid[i] || state[i] == 2 {
+			return
+		}
+		if state[i] == 1 {
+			for n := len(stack) - 1; n >= 0; n-- {
+				cycles[stack[n]] = true
+				if stack[n] == i {
+					break
+				}
+			}
+			return
+		}
+		state[i] = 1
+		stack = append(stack, i)
+		for _, dependency := range requests[i].DependsOn {
+			indices := positions[dependency]
+			if len(indices) == 1 && valid[indices[0]] {
+				visit(indices[0])
+			}
+		}
+		stack = stack[:len(stack)-1]
+		state[i] = 2
+	}
+	for i := range requests {
+		visit(i)
+	}
+	return cycles
+}
+
+func (r *Runner) runOne(ctx context.Context, request Request, hash string) Outcome {
+	claimed, existing := r.claim(ctx, request, hash)
+	if existing != nil {
+		return *existing
+	}
+	if !claimed {
+		return Outcome{ID: request.ID, Name: request.Name, Status: "uncertain", Reason: "action claim could not be journaled"}
+	}
+
+	result := Outcome{ID: request.ID, Name: request.Name, Status: "rejected"}
+	handler, ok := r.registry[request.Name]
 	if !ok {
 		result.Reason = "unsupported action"
-		return r.persist(ctx, q, result)
+		return r.finish(ctx, request.ID, hash, result)
 	}
-	if err := h.Validate(ctx, q); err != nil {
+	if err := handler.Validate(ctx, request); err != nil {
 		result.Reason = "request validation failed"
-		return r.persist(ctx, q, result)
+		return r.finish(ctx, request.ID, hash, result)
 	}
-	if err := h.Authorize(ctx, q); err != nil {
+	if err := handler.Authorize(ctx, request); err != nil {
 		result.Reason = "permission denied"
-		return r.persist(ctx, q, result)
+		return r.finish(ctx, request.ID, hash, result)
 	}
-	requestBytes, _ := json.Marshal(q)
-	digest := sha256.Sum256(requestBytes)
-	hash := hex.EncodeToString(digest[:])
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		result.Status = "uncertain"
-		result.Reason = "journal unavailable"
-		return result
-	}
-	defer tx.Rollback()
-	var oldHash, oldStatus, oldReason string
-	err = tx.QueryRowContext(ctx, `SELECT request_hash,status,reason FROM action_runs WHERE id=?`, q.ID).Scan(&oldHash, &oldStatus, &oldReason)
-	if err == nil {
-		if oldHash != hash {
-			result.Reason = "action ID reused with different request"
-		} else {
-			result.Status = oldStatus
-			result.Reason = oldReason
-		}
-		return result
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		result.Status = "uncertain"
-		result.Reason = "journal unavailable"
-		return result
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO action_runs(id,name,request_hash,status,reason,updated_at) VALUES(?,?,?,'running','',?)`, q.ID, q.Name, hash, r.now().UTC().Format(time.RFC3339Nano)); err != nil {
-		result.Status = "uncertain"
-		result.Reason = "journal unavailable"
-		return result
-	}
-	if err = tx.Commit(); err != nil {
-		result.Status = "uncertain"
-		result.Reason = "journal unavailable"
-		return result
-	}
-	// A crash after this durable claim remains running and is never blindly replayed.
-	if err = h.Execute(ctx, q); err != nil {
+	if err := handler.Execute(ctx, request); err != nil {
 		result.Status = "uncertain"
 		result.Reason = "action outcome is uncertain"
 	} else {
 		result.Status = "succeeded"
 	}
-	return r.finish(ctx, q, hash, result)
-}
-func (r *Runner) persist(ctx context.Context, q Request, o Outcome) Outcome {
-	requestBytes, _ := json.Marshal(q)
-	digest := sha256.Sum256(requestBytes)
-	_, err := r.db.ExecContext(ctx, `INSERT INTO action_runs(id,name,request_hash,status,reason,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, q.ID, q.Name, hex.EncodeToString(digest[:]), o.Status, o.Reason, r.now().UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		o.Status = "uncertain"
-		o.Reason = "journal unavailable"
-	}
-	return o
-}
-func (r *Runner) finish(ctx context.Context, q Request, hash string, o Outcome) Outcome {
-	_, err := r.db.ExecContext(ctx, `UPDATE action_runs SET status=?,reason=?,updated_at=? WHERE id=? AND request_hash=? AND status='running'`, o.Status, o.Reason, r.now().UTC().Format(time.RFC3339Nano), q.ID, hash)
-	if err != nil {
-		o.Status = "uncertain"
-		o.Reason = "outcome could not be journaled"
-	}
-	return o
+	return r.finish(ctx, request.ID, hash, result)
 }
 
-// StableOrder returns action IDs in lexical order for deterministic audit display.
-func StableOrder(out []Outcome) {
-	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+// claim inserts the immutable identity before validation or authorization.
+// A matching existing identity returns its durable outcome without handler calls.
+func (r *Runner) claim(ctx context.Context, request Request, hash string) (bool, *Outcome) {
+	result, err := r.db.ExecContext(ctx, `INSERT INTO action_runs(id,name,request_hash,status,reason,updated_at)
+		VALUES(?,?,?,'running','',?) ON CONFLICT(id) DO NOTHING`,
+		request.ID, request.Name, hash, r.timestamp())
+	if err != nil {
+		return false, nil
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return false, nil
+	}
+	if inserted == 1 {
+		return true, nil
+	}
+	var oldHash, status, reason string
+	err = r.db.QueryRowContext(ctx, `SELECT request_hash,status,reason FROM action_runs WHERE id=?`, request.ID).Scan(&oldHash, &status, &reason)
+	if err != nil {
+		return false, nil
+	}
+	if oldHash != hash {
+		conflict := Outcome{ID: request.ID, Name: request.Name, Status: "rejected", Reason: "action ID reused with different request"}
+		if !r.audit(ctx, -1, request, conflict) {
+			conflict.Status, conflict.Reason = "uncertain", "identity conflict could not be audited"
+		}
+		return false, &conflict
+	}
+	return false, &Outcome{ID: request.ID, Name: request.Name, Status: status, Reason: reason}
 }
+
+func (r *Runner) record(ctx context.Context, request Request, hash string, outcome Outcome) Outcome {
+	claimed, existing := r.claim(ctx, request, hash)
+	if existing != nil {
+		return *existing
+	}
+	if !claimed {
+		outcome.Status, outcome.Reason = "uncertain", "action outcome could not be journaled"
+		return outcome
+	}
+	return r.finish(ctx, request.ID, hash, outcome)
+}
+
+func (r *Runner) finish(ctx context.Context, id, hash string, outcome Outcome) Outcome {
+	result, err := r.db.ExecContext(ctx, `UPDATE action_runs SET status=?,reason=?,updated_at=?
+		WHERE id=? AND request_hash=? AND status='running'`, outcome.Status, outcome.Reason, r.timestamp(), id, hash)
+	if err == nil {
+		var rows int64
+		rows, err = result.RowsAffected()
+		if err == nil && rows != 1 {
+			err = errors.New("action journal claim changed")
+		}
+	}
+	if err != nil {
+		outcome.Status, outcome.Reason = "uncertain", "action outcome could not be journaled"
+	}
+	return outcome
+}
+
+func (r *Runner) audit(ctx context.Context, index int, request Request, outcome Outcome) bool {
+	_, err := r.db.ExecContext(ctx, `INSERT INTO action_audit(request_index,action_id,name,status,reason,created_at) VALUES(?,?,?,?,?,?)`,
+		index, request.ID, request.Name, outcome.Status, outcome.Reason, r.timestamp())
+	return err == nil
+}
+
+func (r *Runner) timestamp() string { return r.now().UTC().Format(time.RFC3339Nano) }
