@@ -59,7 +59,7 @@ GOTOOLCHAIN=local GOPROXY=off go test -race ./...
 GOTOOLCHAIN=local GOPROXY=off go vet ./...
 GOTOOLCHAIN=local GOPROXY=off task test
 docker build --pull=false --no-cache \
-  --build-arg GO_IMAGE=docker.io/library/golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 \
+  --build-arg GO_IMAGE=docker.io/library/golang:1.26.11@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f \
   --tag index-01-hook:local .
 ./scripts/compose-volume_test.sh
 ./scripts/ci-manifests.sh
@@ -76,6 +76,9 @@ Stop when a check fails or a required tool is missing. Do not release an artifac
 without versioned build metadata and its checksum.
 
 ## Kubernetes package validation
+
+The renderer resolves symbolic links before it checks output paths. Inside the project, only `dist/` can contain rendered output.
+The renderer rejects output paths that would replace the project or Kubernetes sources.
 
 Render the portable Kubernetes package with an immutable image digest, registry
 access mode, fully qualified host, IngressClass, and TLS Secret name. Replace

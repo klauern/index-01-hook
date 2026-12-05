@@ -302,7 +302,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           build-args: |
-            GO_IMAGE=docker.io/library/golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93
+            GO_IMAGE=docker.io/library/golang:1.26.11@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f
             VERSION=${{ needs.validate.outputs.version }}
             COMMIT=${{ needs.validate.outputs.commit }}
             BUILD_DATE=${{ needs.validate.outputs.build_date }}

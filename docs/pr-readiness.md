@@ -42,15 +42,14 @@ The October 18 audit found 11 called standard-library vulnerabilities with Go 1.
 The [Go release history](https://go.dev/doc/devel/release#go1.26.9) records the fixes in Go 1.26.9.
 The October 21 scan found GO-2026-6809 in Go 1.26.9.
 Go 1.26.10 fixes this standard-library certificate validation vulnerability.
-The November 14 repair pins the compiler and active builder references to Go 1.26.11.
-This patch also fixes GO-2026-6859 in net/http.
+Go 1.26.11 also fixes GO-2026-6859. Use the compiler version in `go.mod` and the pinned builder below.
 The official multi-platform builder is:
 
 ```text
-docker.io/library/golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93
+docker.io/library/golang:1.26.11@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f
 ```
 
 The digest was resolved from the official Docker image before the change.
-Local checks must select the patched compiler, for example with `GOTOOLCHAIN=go1.26.11`.
+Local checks must select the patched compiler. Verify `go version` before validation.
 CI selects the version in `go.mod`. Keep contributor checks, release builders, and fixtures aligned.
 This toolchain repair does not enable releases or change credentials, approval gates, or protection rules.
