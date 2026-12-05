@@ -639,11 +639,17 @@ func (a *measurementAccumulator) add(r caseRecord) {
 }
 
 func (a *measurementAccumulator) addProviderError(raw string) {
-	var pe providerError
-	_ = json.Unmarshal([]byte(raw), &pe)
-	if pe.Kind != "" {
-		a.measure.ProviderErrors[pe.Kind]++
+	if kind := providerErrorKind(raw); kind != "" {
+		a.measure.ProviderErrors[kind]++
 	}
+}
+
+func providerErrorKind(raw string) string {
+	var pe providerError
+	if err := json.Unmarshal([]byte(raw), &pe); err != nil {
+		return ""
+	}
+	return pe.Kind
 }
 
 func (a *measurementAccumulator) addDecision(d string, r caseRecord) {
@@ -1089,20 +1095,24 @@ func (r caseRecord) belongsTo(design, split string) bool {
 	return r.Split == split || split == "union"
 }
 
-func selectedTrials(records []caseRecord, design, split string) ([]caseRecord, int) {
+func selectedTrials(records []caseRecord, design, split string) ([]caseRecord, int, map[string]int) {
 	rows := []caseRecord{}
 	errors := 0
+	providerErrors := map[string]int{}
 	for _, r := range records {
 		if !r.belongsTo(design, split) {
 			continue
 		}
 		if r.Error != "" {
 			errors++
+			if kind := providerErrorKind(r.Error); kind != "" {
+				providerErrors[kind]++
+			}
 			continue
 		}
 		rows = append(rows, r)
 	}
-	return rows, errors
+	return rows, errors, providerErrors
 }
 
 func (rep *report) measureTrials(c verificationcorpus.Corpus, p plan, repeatCount int) {
@@ -1113,9 +1123,10 @@ func (rep *report) measureTrials(c verificationcorpus.Corpus, p plan, repeatCoun
 	for _, d := range p.Designs {
 		rep.Measures[d] = map[string]measure{}
 		for _, split := range []string{"development", "heldout", "union"} {
-			rows, errors := selectedTrials(rep.Cases, d, split)
+			rows, errors, providerErrors := selectedTrials(rep.Cases, d, split)
 			m := (decisionPolicy{d, .9, .2}).measure(rows)
 			m.Errors = errors
+			m.ProviderErrors = providerErrors
 			m.ThresholdGrid = grid(rows, lookup, d)
 			rep.Measures[d][split] = m
 		}
@@ -1147,7 +1158,7 @@ func (rep *report) addStability(design string, ids []string, count int) {
 func (selection repeatSelection) scores(records []caseRecord) []float64 {
 	scores := []float64{}
 	for _, r := range records {
-		if selection.matches(r) {
+		if selection.matches(r) && r.Error == "" {
 			scores = append(scores, r.Score)
 		}
 	}

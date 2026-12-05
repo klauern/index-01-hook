@@ -256,6 +256,49 @@ func TestProviderFailureContinuesAndAuthAborts(t *testing.T) {
 
 }
 
+func TestFailedRowsRetainProviderErrorKinds(t *testing.T) {
+	c := testCorpus()
+	rep := report{Measures: map[string]map[string]measure{}, Cases: []caseRecord{
+		{Design: "fieldwise", CaseID: "s1", Split: "development", Run: 1, Error: `{"Kind":"retryable"}`},
+		{Design: "fieldwise", CaseID: "u1", Split: "development", Run: 1, Error: `{"Kind":"malformed"}`},
+	}}
+	rep.measureTrials(c, plan{Designs: []string{"fieldwise"}}, 1)
+	got := rep.Measures["fieldwise"]["development"]
+	if got.Errors != 2 || got.ProviderErrors["retryable"] != 1 || got.ProviderErrors["malformed"] != 1 {
+		t.Fatalf("failed-row metrics=%+v, want two errors by kind", got)
+	}
+	if got.Accepted != 0 || got.Rejected != 0 || got.Review != 0 {
+		t.Fatalf("failed rows changed decision counts: %+v", got)
+	}
+}
+
+func TestRepeatStabilityExcludesFailedRows(t *testing.T) {
+	rows := []caseRecord{
+		{Design: "fieldwise", CaseID: "s1", Run: 1, Score: .8},
+		{Design: "fieldwise", CaseID: "s1", Run: 2, Score: .6},
+		{Design: "fieldwise", CaseID: "s1", Run: 3, Score: 0, Error: `{"Kind":"retryable"}`},
+	}
+	got := (repeatSelection{"fieldwise", "s1", 3}).scores(rows)
+	if !slices.Equal(got, []float64{.8, .6}) {
+		t.Fatalf("repeat scores=%v, want only successful scores", got)
+	}
+	rep := report{Cases: rows}
+	rep.addStability("fieldwise", []string{"s1"}, 3)
+	if len(rep.Stability) != 1 || !slices.Equal(rep.Stability[0].Scores, []float64{.8, .6}) {
+		t.Fatalf("stability=%+v, want successful repeated scores only", rep.Stability)
+	}
+	onlyOneSuccess := []caseRecord{
+		{Design: "fieldwise", CaseID: "s1", Run: 1, Score: .8},
+		{Design: "fieldwise", CaseID: "s1", Run: 2, Error: `{"Kind":"retryable"}`},
+		{Design: "fieldwise", CaseID: "s1", Run: 3, Error: `{"Kind":"malformed"}`},
+	}
+	rep = report{Cases: onlyOneSuccess}
+	rep.addStability("fieldwise", []string{"s1"}, 3)
+	if len(rep.Stability) != 0 {
+		t.Fatalf("stability=%+v, want no entry when fewer than two successful scores survive", rep.Stability)
+	}
+}
+
 func TestProviderAuthenticationAborts(t *testing.T) {
 	c := testCorpus()
 	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 401) }))
