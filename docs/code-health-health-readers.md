@@ -14,7 +14,7 @@ The existing CodeScene MCP 1.5.20 configuration measured project-owned files wit
 `health.go` improved from 8.32 to 8.81. The new reader and regression files each score 10.
 The [measurement record](code-health/2026-11-14-health-readers.json) contains source hashes and remaining findings.
 Complex health reasons, duplicated worker writes, and the existing provider method signature remain separate work.
-This slice does not complete module-wide or project-wide CThis slice does not complete modo 1This slice does not cooffline gates on the combined parent and child source.
+The combined parent and child source has not passed the full offline gate set.
 These include uncached unit tests, race tests, vet, Task checks, offline evaluation, and build.
 After splitting one compound test assertion, the focused health, readiness, and inventory race tests passed again.
 The new regression suite also passed against unchanged parent source in a disposable archive.
