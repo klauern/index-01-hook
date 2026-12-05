@@ -110,7 +110,7 @@ func TestReleaseWorkflowIsGatedAndImmutable(t *testing.T) {
 		"org.opencontainers.image.version=",
 		"org.opencontainers.image.created=",
 		"org.opencontainers.image.licenses=MIT AND BSD-3-Clause AND LicenseRef-SQLite-Public-Domain AND LicenseRef-CA-Certificates AND LicenseRef-IANA-TZData",
-		"sigstore/cosign-installer@d58896d6a1865668819e1d91763c7751a165e159",
+		"sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab",
 		"actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f",
 		"dist/release/THIRD_PARTY_NOTICES.txt",
 		"cosign sign --yes",
@@ -199,7 +199,7 @@ func TestReleaseWorkflowIsGatedAndImmutable(t *testing.T) {
 		"docker/setup-buildx-action":      "f87e5991a6d7451dcb8d9637bfbc97413f497069",
 		"docker/login-action":             "81c6f93d4bc991e510b342a00b419b3bb4efc5c6",
 		"docker/build-push-action":        "c3c9e263c25d99ce0380d002d59b67737d91b0dc",
-		"sigstore/cosign-installer":       "d58896d6a1865668819e1d91763c7751a165e159",
+		"sigstore/cosign-installer":       "881c63bd87e38389154debd8331404ce7ca8a3ab",
 		"actions/attest-build-provenance": "96278af6caaf10aea03fd8d33a09a777ca52d62f",
 	}
 	for action, pin := range pins {
