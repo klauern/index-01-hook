@@ -173,6 +173,51 @@ fi
   exit 1
 }
 
+# A symbolic-link checkout must use the same physical paths for every guard.
+fixture_project=$test_root/physical-project
+linked_project=$test_root/linked-project
+mkdir -p "$fixture_project/scripts" "$fixture_project/deploy/kubernetes"
+cp -f "$renderer" "$project_dir/scripts/validate-release-inputs.sh" "$fixture_project/scripts/"
+cp -rf "$source_dir/." "$fixture_project/deploy/kubernetes/"
+ln -s "$fixture_project" "$linked_project"
+fixture_source=$fixture_project/deploy/kubernetes
+fixture_snapshot=$(find "$fixture_source" -maxdepth 1 -type f -exec shasum -a 256 {} \; | LC_ALL=C sort)
+
+for case_name in source source-child project project-child; do
+  case "$case_name" in
+    source) alias_output=$linked_project/deploy//kubernetes ;;
+    source-child) alias_output=$linked_project/deploy/kubernetes/generated ;;
+    project) alias_output=$fixture_project ;;
+    project-child) alias_output=$linked_project/scripts/generated ;;
+  esac
+  if REGISTRY_ACCESS_MODE=public KUBE_INGRESS_HOST=$valid_host \
+    KUBE_INGRESS_CLASS=$valid_class KUBE_TLS_SECRET=$valid_tls \
+    "$linked_project/scripts/render-manifests.sh" "$valid_ref" "$alias_output" \
+    >"$test_root/linked-$case_name.stdout" 2>"$test_root/linked-$case_name.stderr"; then
+    echo "FAIL: accepted symbolic-link checkout output for $case_name" >&2
+    exit 1
+  fi
+  grep -F 'output directory' "$test_root/linked-$case_name.stderr" >/dev/null || {
+    echo "FAIL: symbolic-link checkout did not reach the output guard for $case_name" >&2
+    exit 1
+  }
+  [ "$(find "$fixture_source" -maxdepth 1 -type f -exec shasum -a 256 {} \; | LC_ALL=C sort)" = "$fixture_snapshot" ] || {
+    echo "FAIL: rejected symbolic-link output changed Kubernetes sources" >&2
+    exit 1
+  }
+done
+
+for alias_output in "$test_root/linked-external-output" "$linked_project/dist/manifests"; do
+  REGISTRY_ACCESS_MODE=public KUBE_INGRESS_HOST=$valid_host \
+    KUBE_INGRESS_CLASS=$valid_class KUBE_TLS_SECRET=$valid_tls \
+    "$linked_project/scripts/render-manifests.sh" "$valid_ref" "$alias_output"
+  [ -f "$alias_output/deployment.yaml" ] || exit 1
+done
+[ "$(find "$fixture_source" -maxdepth 1 -type f -exec shasum -a 256 {} \; | LC_ALL=C sort)" = "$fixture_snapshot" ] || {
+  echo "FAIL: valid symbolic-link output changed Kubernetes sources" >&2
+  exit 1
+}
+
 for image in \
   "registry.example/index-01-hook@sha256:${valid_digest%?}" \
   "registry.example/index-01-hook@sha256:${valid_digest}0" \
