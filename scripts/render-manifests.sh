@@ -14,9 +14,9 @@ ingress_host=${KUBE_INGRESS_HOST:-}
 ingress_class=${KUBE_INGRESS_CLASS:-}
 tls_secret=${KUBE_TLS_SECRET:-}
 storage_class=${KUBE_STORAGE_CLASS:-}
-script_dir=$(CDPATH='' cd "$(dirname "$0")" && pwd)
-project_dir=$(CDPATH='' cd "$script_dir/.." && pwd)
-source_dir=$project_dir/deploy/kubernetes
+script_dir=$(CDPATH='' cd "$(dirname "$0")" && pwd -P)
+project_dir=$(CDPATH='' cd "$script_dir/.." && pwd -P)
+source_dir=$(CDPATH='' cd "$project_dir/deploy/kubernetes" && pwd -P)
 
 case "$registry_access_mode" in
   public|private) ;;
