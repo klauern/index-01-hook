@@ -5,6 +5,7 @@
       "date_parts.go",
       "extraction_evidence.go",
       "health.go",
+      "internal/actionrunner/runner.go",
       "internal/application/date_policy.go",
       "internal/application/dates.go",
       "internal/application/identity.go",
