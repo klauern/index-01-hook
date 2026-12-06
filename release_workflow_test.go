@@ -7,6 +7,33 @@ import (
 	"testing"
 )
 
+// TestReleaseWorkflowPinsCosignRuntimeVersion keeps the release signer on the reviewed Cosign version.
+func TestReleaseWorkflowPinsCosignRuntimeVersion(t *testing.T) {
+	workflow, err := os.ReadFile(".github/workflows/release.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(workflow)
+	const stepHeader = "      - name: Set up Cosign\n"
+	start := strings.Index(text, stepHeader)
+	if start < 0 {
+		t.Fatal("release workflow has no Set up Cosign step")
+	}
+	step := text[start+len(stepHeader):]
+	if end := strings.Index(step, "\n      - name:"); end >= 0 {
+		step = step[:end]
+	}
+	want := "        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n" +
+		"        with:\n" +
+		"          cosign-release: 'v2.5.3'"
+	if !strings.HasPrefix(step, want) {
+		t.Fatalf("Set up Cosign step must pin the installer and set cosign-release to v2.5.3; got:\n%s", step)
+	}
+	if strings.Count(step, "cosign-release:") != 1 {
+		t.Fatalf("Set up Cosign step must set cosign-release exactly once; got:\n%s", step)
+	}
+}
+
 // TestReleaseWorkflowContainerInputsAreDigestPinned rejects mutable release builder images.
 func TestReleaseWorkflowContainerInputsAreDigestPinned(t *testing.T) {
 	workflow, err := os.ReadFile(".github/workflows/release.yml")
