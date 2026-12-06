@@ -39,7 +39,9 @@ Corpus prose, thresholds, provider budgets, and security gates remain unchanged.
 The production work-session lock is unchanged.
 The configuration tests now report individual fields instead of printing a complete configuration.
 
-## Validation evidence
+## Validation evidence (November 12 checkpoint)
+
+The results in this section describe the November 12 uncommitted checkpoint, not the current PR head.
 
 Focused tests, race tests, vet, ShellCheck, actionlint, and whitespace checks pass.
 Independent source reviews found no actionable regressions in the changed slices.
@@ -63,9 +65,8 @@ The local source secret scan passes with no leaks.
 The initial vulnerability scanner could not parse the newer local Go 1.27 toolchain.
 A second scan used the repository-compatible Go 1.26.10 toolchain.
 That scan reports `GO-2026-6859` in the standard library. Go 1.26.11 fixes the finding.
-The repository still pins Go 1.26.10, so the security gate does not pass.
-No live provider tests, deployment, credential changes, or release actions ran.
-Hosted checks have not run for this uncommitted branch.
+At this November 12 checkpoint, the repository pinned Go 1.26.10, so its security gate did not pass. The November 14 security repair below updates the pin and reports its separate validation results.
+No live provider tests, deployment, credential changes, or release actions ran at the November 12 checkpoint. Hosted checks had not run for that uncommitted checkpoint.
 
 ## Tracking limitation
 
@@ -91,3 +92,7 @@ Hosted checks must pass on the repair commit before readiness is claimed.
 
 The November 12 Code Health measurement remains historical.
 Two source assertion files now have different version-string hashes. No new Code Health score is claimed for this patch.
+
+## Later calibration correction
+
+Commit `5a994615` updates `scripts/typesafe-calibration/main.go` and `scripts/typesafe-calibration/main_test.go`. It retains provider-error counts and excludes failed calls from repeat-score statistics. The current file SHA-256 hashes are `48d13f17eecec0ac248f5e267394d2dfa953268d71cbeadc90cf835dac3297b3` (`main.go`) and `b620220194e1f588d863b902fc9720d9b02edeaf5dbad26c96f1768ed419918d` (`main_test.go`). These versions were not included in the November 12 measurement. The recorded scores and behavior-preservation evidence do not apply to these later calibration changes. No new Code Health score is claimed.
