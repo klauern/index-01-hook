@@ -220,11 +220,11 @@ func TestReleaseWorkflowIsGatedAndImmutable(t *testing.T) {
 
 	pins := map[string]string{
 		"actions/checkout":                "11d5960a326750d5838078e36cf38b85af677262",
-		"actions/setup-go":                "40f1582b2485089dde7abd97c1529aa768e1baff",
+		"actions/setup-go":                "d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
 		"actions/upload-artifact":         "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
 		"actions/download-artifact":       "9000827ccba6bdab643e8b6fd33ac0654aef8333",
 		"docker/setup-buildx-action":      "f87e5991a6d7451dcb8d9637bfbc97413f497069",
-		"docker/login-action":             "81c6f93d4bc991e510b342a00b419b3bb4efc5c6",
+		"docker/login-action":             "8aa5831fb8d48d8f76594c7ddde61ae58019f550",
 		"docker/build-push-action":        "c3c9e263c25d99ce0380d002d59b67737d91b0dc",
 		"sigstore/cosign-installer":       "881c63bd87e38389154debd8331404ce7ca8a3ab",
 		"actions/attest-build-provenance": "96278af6caaf10aea03fd8d33a09a777ca52d62f",
