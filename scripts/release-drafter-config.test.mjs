@@ -29,7 +29,7 @@ test("note categories do not set release increments", () => {
 });
 
 test("workflow pins v7 and bounds comparison and target to selected commits", () => {
-  assert.match(workflow, /uses: release-drafter\/release-drafter@978bb0b30c5ee8cdd332ced253758157150d43f0 # v7\.10\.0/);
+  assert.match(workflow, /uses: release-drafter\/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7\.11\.0/);
   assert.match(workflow, /token: \$\{\{ github\.token \}\}/);
   assert.match(workflow, /from: \$\{\{ steps\.select\.outputs\.from \}\}/);
   assert.match(workflow, /commitish: \$\{\{ steps\.select\.outputs\.commit \}\}/);
