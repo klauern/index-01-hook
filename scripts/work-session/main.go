@@ -29,7 +29,7 @@ func main() {
 
 // run acquires the shared repository lock and replaces this process with the requested command.
 // The replacement process retains the lock and returns its own exit status.
-func run(args []string) error {
+func run(args []string) (runErr error) {
 	if len(args) == 0 {
 		return errors.New("usage: work-session COMMAND [ARG ...]")
 	}
@@ -41,7 +41,11 @@ func run(args []string) error {
 	if err != nil {
 		return fmt.Errorf("open work session lock: %w", err)
 	}
-	defer lock.Close()
+	defer func() {
+		if closeErr := lock.Close(); closeErr != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("close work session lock: %w", closeErr))
+		}
+	}()
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		if errors.Is(err, unix.EWOULDBLOCK) {
 			return errBusy

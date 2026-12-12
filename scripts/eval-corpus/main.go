@@ -67,7 +67,9 @@ func run(args []string, stdout io.Writer) error {
 	if err := savePrivate(options.output, append(data, '\n')); err != nil {
 		return err
 	}
-	printSummary(stdout, corpus)
+	if err := printSummary(stdout, corpus); err != nil {
+		return errors.New("cannot write summary")
+	}
 	return nil
 }
 
@@ -89,7 +91,7 @@ func applyConfiguration(corpus *evalcorpus.Corpus, path string) error {
 	corpus.Routing, err = evalcorpus.DecodeRouting(data)
 	return err
 }
-func printSummary(stdout io.Writer, corpus evalcorpus.Corpus) {
+func printSummary(stdout io.Writer, corpus evalcorpus.Corpus) error {
 	ready, targets, missingOriginal := 0, 0, 0
 	for _, example := range corpus.Examples {
 		targets += len(example.Targets)
@@ -100,7 +102,10 @@ func printSummary(stdout io.Writer, corpus evalcorpus.Corpus) {
 			missingOriginal++
 		}
 	}
-	fmt.Fprintf(stdout, "Examples: %d; targets: %d; ready: %d; blocked: %d; missing original transcripts: %d\n", len(corpus.Examples), targets, ready, len(corpus.Examples)-ready, missingOriginal)
+	if _, err := fmt.Fprintf(stdout, "Examples: %d; targets: %d; ready: %d; blocked: %d; missing original transcripts: %d\n", len(corpus.Examples), targets, ready, len(corpus.Examples)-ready, missingOriginal); err != nil {
+		return err
+	}
+	return nil
 }
 
 func missingPaths(input, output string) bool { return input == "" || output == "" }

@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -108,7 +109,23 @@ func startSessionHolder(t *testing.T, command *exec.Cmd) sessionHolder {
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { input.Close(); command.Process.Kill(); command.Wait() })
+	t.Cleanup(func() {
+		if command.ProcessState != nil {
+			return
+		}
+		if err := input.Close(); err != nil {
+			t.Errorf("close holder input during cleanup: %v", err)
+		}
+		if err := command.Process.Kill(); err != nil {
+			t.Errorf("kill holder during cleanup: %v", err)
+		}
+		if err := command.Wait(); err != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				t.Errorf("wait for holder during cleanup: %v", err)
+			}
+		}
+	})
 	ready := bufio.NewScanner(output)
 	if !ready.Scan() || ready.Text() != "ready" {
 		t.Fatalf("holder did not start: %s", stderr.String())
@@ -131,7 +148,9 @@ func (holder sessionHolder) kill(t *testing.T) {
 	if err := holder.command.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	holder.command.Wait()
+	if err := holder.command.Wait(); err == nil {
+		t.Fatal("killed holder exited without an error")
+	}
 }
 
 func assertSessionContention(t *testing.T, command *exec.Cmd) {

@@ -86,7 +86,7 @@ func TestDashboardReadContractFiltersPaginationAndDetail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { checkTestClose(t, db) })
 	h := newDashboardHandler(db, nil).(*dashboardHandler)
 	var changesBefore, changesAfter int
 	if err := db.QueryRow("SELECT total_changes()").Scan(&changesBefore); err != nil {
@@ -211,7 +211,7 @@ func TestDashboardReadContractRejectsUnsafeDatabaseInputs(t *testing.T) {
 	root := t.TempDir()
 	missing := filepath.Join(root, "missing.db")
 	if db, err := openDashboardDatabase(ctx, missing); err == nil {
-		db.Close()
+		checkTestClose(t, db)
 		t.Fatal("missing database accepted")
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
@@ -246,7 +246,7 @@ func TestDashboardReadContractRejectsUnsafeDatabaseInputs(t *testing.T) {
 	}
 	for _, input := range []string{path, link, root} {
 		if db, err := openDashboardDatabase(ctx, input); err == nil {
-			db.Close()
+			checkTestClose(t, db)
 			t.Fatalf("unsafe input accepted: %s", input)
 		}
 	}

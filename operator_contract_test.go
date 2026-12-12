@@ -17,7 +17,7 @@ func operatorContractRows(t *testing.T, store *Store, query string, args ...any)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	t.Cleanup(func() { checkTestClose(t, rows) })
 	columns, err := rows.Columns()
 	if err != nil {
 		t.Fatal(err)

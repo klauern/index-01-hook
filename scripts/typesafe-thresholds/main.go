@@ -458,7 +458,7 @@ func run(cfg config) ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-func atomicWrite(path string, b []byte) error {
+func atomicWrite(path string, b []byte) (retErr error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
@@ -468,7 +468,13 @@ func atomicWrite(path string, b []byte) error {
 		return err
 	}
 	name := f.Name()
-	defer os.Remove(name)
+	defer func() {
+		if name != "" {
+			if removeErr := os.Remove(name); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				retErr = errors.Join(retErr, fmt.Errorf("remove temporary file: %w", removeErr))
+			}
+		}
+	}()
 	if _, err = f.Write(b); err == nil {
 		err = f.Sync()
 	}
@@ -478,7 +484,11 @@ func atomicWrite(path string, b []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	if err = os.Rename(name, path); err != nil {
+		return err
+	}
+	name = ""
+	return nil
 }
 
 func main() {

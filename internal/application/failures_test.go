@@ -113,7 +113,7 @@ func (failureAlias) Error() string { panic("failure alias must not be formatted"
 // As exposes failure metadata through the standard custom matching hook.
 func (f failureAlias) As(target any) bool {
 	if source, ok := target.(*FailureSource); ok {
-		*source = opaqueFailure{f.info}
+		*source = opaqueFailure(f)
 		return true
 	}
 	return false

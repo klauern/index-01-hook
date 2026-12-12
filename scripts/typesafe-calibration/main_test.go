@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -181,7 +182,11 @@ func TestMalformedResponseShapes(t *testing.T) {
 	}{{"model", response{Model: "other", Answers: map[string]answer{"x": {Type: "noul", Noul: ptr(.5)}}}}, {"count", response{Model: "m", Answers: map[string]answer{}}}, {"type", response{Model: "m", Answers: map[string]answer{"x": {Type: "choice", Choice: "a", Confidence: ptr(.5), Probabilities: map[string]float64{"a": 1}}}}}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, rq *http.Request) { json.NewEncoder(w).Encode(tc.body) }))
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, rq *http.Request) {
+				if err := json.NewEncoder(w).Encode(tc.body); err != nil {
+					t.Errorf("encode response: %v", err)
+				}
+			}))
 			defer srv.Close()
 			cl := newClient("secret-token", "m", srv.URL, nil)
 			_, _, err := cl.evaluate(context.Background(), map[string]any{}, map[string]question{"x": {Type: "noul", Instructions: "x"}})
@@ -231,13 +236,17 @@ func TestProviderFailureContinuesAndAuthAborts(t *testing.T) {
 			http.Error(w, "fail", 500)
 			return
 		}
-		qs := map[string]question{}
 		var req struct {
 			Questions map[string]question `json:"questions"`
 		}
-		json.NewDecoder(r.Body).Decode(&req)
-		qs = req.Questions
-		json.NewEncoder(w).Encode(response{Model: "m", Answers: validNoulAnswers(qs, .9)})
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode request: %v", err)
+			return
+		}
+		qs := req.Questions
+		if err := json.NewEncoder(w).Encode(response{Model: "m", Answers: validNoulAnswers(qs, .9)}); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
 	}))
 	defer srv.Close()
 	c := testCorpus()
@@ -301,7 +310,7 @@ func TestRepeatStabilityExcludesFailedRows(t *testing.T) {
 
 func TestProviderAuthenticationAborts(t *testing.T) {
 	c := testCorpus()
-	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 401) }))
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", http.StatusUnauthorized) }))
 	defer auth.Close()
 	p, _ := makePlan(c, runConfig{Design: "fieldwise", RepeatCases: 0, RepeatCount: 1, MaxCalls: 2})
 	_, err := execute(runConfig{Model: "m", Endpoint: auth.URL, Token: "secret-token", Out: "", ClientHTTP: auth.Client()}, c, p, "hash")
@@ -415,8 +424,16 @@ func capturePlanOutput(t *testing.T, p plan) []byte {
 	old := os.Stdout
 	reader, writer, err := os.Pipe()
 	requireNoError(t, err)
-	defer reader.Close()
-	defer writer.Close()
+	defer func() {
+		if closeErr := reader.Close(); closeErr != nil {
+			t.Errorf("close output reader: %v", closeErr)
+		}
+	}()
+	defer func() {
+		if closeErr := writer.Close(); closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
+			t.Errorf("close output writer: %v", closeErr)
+		}
+	}()
 	defer func() { os.Stdout = old }()
 	os.Stdout = writer
 	requireNoError(t, printJSON(p))

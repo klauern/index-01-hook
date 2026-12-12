@@ -211,7 +211,7 @@ type puller struct {
 	hc    *http.Client
 }
 
-func (p *puller) get(path string, out any) error {
+func (p *puller) get(path string, out any) (resultErr error) {
 	req, err := http.NewRequest(http.MethodGet, apiBase+path, nil)
 	if err != nil {
 		return err
@@ -222,7 +222,11 @@ func (p *puller) get(path string, out any) error {
 	if err != nil {
 		return errors.New("TickTick request failed")
 	}
-	defer res.Body.Close()
+	defer func() {
+		if err := res.Body.Close(); err != nil && resultErr == nil {
+			resultErr = errors.New("TickTick response cleanup failed")
+		}
+	}()
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("TickTick GET %s returned HTTP %s", path, res.Status)
 	}
@@ -481,10 +485,11 @@ func join(snapshotPath, evidencePath, out string) error {
 			}
 			label := "unknown"
 			route := false
-			if status == "unchanged" || status == "observed_move" {
+			switch status {
+			case "unchanged", "observed_move":
 				label = "supported"
 				route = status == "unchanged"
-			} else if status == "missing" {
+			case "missing":
 				label = "unsupported"
 			}
 			idb := sha256.Sum256([]byte(m.Fingerprint + ":" + strconv.Itoa(m.Index)))
@@ -524,7 +529,9 @@ func join(snapshotPath, evidencePath, out string) error {
 			}
 		}
 	}
-	fmt.Fprintln(os.Stdout, "WARNING: weak labels: an owner keeping an item is not proof that the item is correct.")
+	if _, err := fmt.Fprintln(os.Stdout, "WARNING: weak labels: an owner keeping an item is not proof that the item is correct."); err != nil {
+		return errors.New("cannot write warning")
+	}
 	return write0600(out, cf)
 }
 func main() {
