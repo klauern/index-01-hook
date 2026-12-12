@@ -178,7 +178,7 @@ fixture_project=$test_root/physical-project
 linked_project=$test_root/linked-project
 mkdir -p "$fixture_project/scripts" "$fixture_project/deploy/kubernetes"
 cp -f "$renderer" "$project_dir/scripts/validate-release-inputs.sh" "$fixture_project/scripts/"
-cp -rf "$source_dir/." "$fixture_project/deploy/kubernetes/"
+cp -Rf "$source_dir/." "$fixture_project/deploy/kubernetes/"
 ln -s "$fixture_project" "$linked_project"
 fixture_source=$fixture_project/deploy/kubernetes
 fixture_snapshot=$(find "$fixture_source" -maxdepth 1 -type f -exec shasum -a 256 {} \; | LC_ALL=C sort)
