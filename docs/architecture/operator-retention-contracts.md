@@ -58,7 +58,7 @@ Local inspection, automated source review, hosted CI, and eventual verification 
 
 ## Validation
 
-Use `GOTOOLCHAIN=go1.26.9` for local Go commands.
+For new validation, use the Go version in `go.mod`.
 Normal Go dependency downloads occurred during the first focused run.
 
 | Command or check | Result |

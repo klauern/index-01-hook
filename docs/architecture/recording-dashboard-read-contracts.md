@@ -40,7 +40,7 @@ This assessment is local author inspection. Automated source review remains sepa
 
 ## Validation
 
-Use patched Go with `GOTOOLCHAIN=go1.26.9`.
+For new validation, use the Go version in `go.mod`.
 
 | Command | Result |
 | --- | --- |

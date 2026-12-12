@@ -59,7 +59,7 @@ GOTOOLCHAIN=local GOPROXY=off go test -race ./...
 GOTOOLCHAIN=local GOPROXY=off go vet ./...
 GOTOOLCHAIN=local GOPROXY=off task test
 docker build --pull=false --no-cache \
-  --build-arg GO_IMAGE=docker.io/library/golang:1.26.11@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f \
+  --build-arg GO_IMAGE=docker.io/library/golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f \
   --tag index-01-hook:local .
 ./scripts/compose-volume_test.sh
 ./scripts/ci-manifests.sh

@@ -41,4 +41,4 @@ Keep policy and adapter pull requests in immediate-parent order.
 ## Current validation toolchain
 
 Historical results above retain their original compiler version.
-For new validation, use the Go version in `go.mod` (1.26.11 as of November 14).
+For new validation, use the Go version in `go.mod`.

@@ -102,7 +102,7 @@ func TestCIContainerIsolationAndBuilderPin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
-	const builder = "ARG GO_IMAGE=docker.io/library/golang:1.26.11@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f"
+	const builder = "ARG GO_IMAGE=docker.io/library/golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f"
 	if !strings.Contains(string(dockerfile), builder) {
 		t.Error("Dockerfile does not use the approved default builder digest")
 	}

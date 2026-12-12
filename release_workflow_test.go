@@ -126,7 +126,7 @@ func TestReleaseWorkflowIsGatedAndImmutable(t *testing.T) {
 		"attestations: write",
 		"actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
 		"gh api repos/klauern/index-01-hook --jq .visibility",
-		"docker.io/library/golang:1.26.11@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f",
+		"docker.io/library/golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f",
 		"platforms: linux/amd64,linux/arm64",
 		"image=moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8",
 		"push-by-digest=true",
