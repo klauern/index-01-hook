@@ -207,6 +207,54 @@ func TestConcurrentOpenInitializesOneJournal(t *testing.T) {
 	}
 }
 
+func TestConcurrentPrerequisiteWaitsWithoutClaimingDependents(t *testing.T) {
+	path := t.TempDir() + "/actions.db"
+	firstHandler := &testHandler{}
+	secondHandler := &testHandler{}
+	second := openTest(t, path, secondHandler)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	first := openTest(t, path, &blockingHandler{testHandler: firstHandler, started: started, release: release})
+	if seeded := second.Run(context.Background(), []Request{{ID: "conflict", Name: "test"}}); seeded[0].Status != "succeeded" {
+		t.Fatalf("seeded outcome=%+v", seeded)
+	}
+	requests := []Request{
+		{ID: "grandchild", Name: "test", DependsOn: []string{"child"}},
+		{ID: "child", Name: "test", DependsOn: []string{"parent"}},
+		{ID: "parent", Name: "test"},
+		{ID: "conflict", Name: "test", DependsOn: []string{"parent"}},
+	}
+	firstDone := make(chan []Outcome, 1)
+	go func() { firstDone <- first.Run(context.Background(), requests) }()
+	<-started
+	waiting := second.Run(context.Background(), requests)
+	var count int
+	err := second.db.QueryRow(`SELECT count(*) FROM action_runs WHERE id IN ('child','grandchild')`).Scan(&count)
+	close(release)
+	got := <-firstDone
+	if err != nil || count != 0 {
+		t.Fatalf("dependents claimed while waiting: count=%d err=%v", count, err)
+	}
+	if waiting[2].Status != "running" || waiting[1].Status != "waiting" || waiting[0].Status != "waiting" {
+		t.Fatalf("concurrent outcomes=%+v", waiting)
+	}
+	if waiting[3].Status != "rejected" || waiting[3].Reason != "action ID reused with different request" {
+		t.Fatalf("conflicting action=%+v", waiting[3])
+	}
+	if got[2].Status != "succeeded" || got[1].Status != "succeeded" || got[0].Status != "succeeded" || got[3].Status != "rejected" {
+		t.Fatalf("first outcomes=%+v", got)
+	}
+	if firstHandler.calls.Load() != 3 || secondHandler.calls.Load() != 1 {
+		t.Fatalf("calls first=%d second=%d", firstHandler.calls.Load(), secondHandler.calls.Load())
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReplayPrecedesChangedPermissionAndConcurrentOpenersDoNotDuplicate(t *testing.T) {
 	path := t.TempDir() + "/a.db"
 	firstHandler := &testHandler{}
@@ -249,6 +297,7 @@ type blockingHandler struct {
 	testHandler *testHandler
 	started     chan struct{}
 	release     chan struct{}
+	once        sync.Once
 }
 
 func (h *blockingHandler) Validate(ctx context.Context, q Request) error {
@@ -259,8 +308,10 @@ func (h *blockingHandler) Authorize(ctx context.Context, q Request) error {
 }
 func (h *blockingHandler) Execute(context.Context, Request) error {
 	h.testHandler.calls.Add(1)
-	close(h.started)
-	<-h.release
+	h.once.Do(func() {
+		close(h.started)
+		<-h.release
+	})
 	return nil
 }
 
