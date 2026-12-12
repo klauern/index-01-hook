@@ -62,6 +62,8 @@ func Open(ctx context.Context, path string, registry Registry) (*Runner, error) 
 	statements := []string{
 		`PRAGMA busy_timeout=5000`,
 		`PRAGMA journal_mode=WAL`,
+		issueAttemptsSchema,
+		issueAttemptsIndex,
 		`CREATE TABLE IF NOT EXISTS action_runs (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
