@@ -364,7 +364,7 @@ func indexCandidates(candidates []json.RawMessage) (map[string]sourceCandidate, 
 }
 
 func indexEvents(events []sourceEvent, byTask map[string]sourceCandidate, observationTimes map[string]string) (map[string]sourceEvent, error) {
-	index := eventIndex{latest: map[string]sourceEvent{}, seen: map[string]bool{}, candidates: byTask, times: observationTimes}
+	index := eventIndex{latest: map[string]sourceEvent{}, seen: map[string]bool{}, atTime: map[eventTimeKey]sourceEvent{}, candidates: byTask, times: observationTimes}
 	for _, e := range events {
 		if err := index.add(e); err != nil {
 			return nil, err
@@ -373,9 +373,15 @@ func indexEvents(events []sourceEvent, byTask map[string]sourceCandidate, observ
 	return index.latest, nil
 }
 
+type eventTimeKey struct {
+	taskID  string
+	instant time.Time
+}
+
 type eventIndex struct {
 	latest     map[string]sourceEvent
 	seen       map[string]bool
+	atTime     map[eventTimeKey]sourceEvent
 	candidates map[string]sourceCandidate
 	times      map[string]string
 }
@@ -388,10 +394,12 @@ func (index *eventIndex) add(e sourceEvent) error {
 	if _, err := eventLabel(e); err != nil {
 		return err
 	}
-	old, exists := index.latest[e.To.TaskID]
-	if exists && stamp(old.To.ObservedAt).Equal(stamp(e.To.ObservedAt)) {
+	key := eventTimeKey{taskID: e.To.TaskID, instant: stamp(e.To.ObservedAt).UTC()}
+	if _, exists := index.atTime[key]; exists {
 		return invalidSource("conflicting move events at the same time")
 	}
+	index.atTime[key] = e
+	old, exists := index.latest[e.To.TaskID]
 	if !exists || stamp(e.To.ObservedAt).After(stamp(old.To.ObservedAt)) {
 		index.latest[e.To.TaskID] = e
 	}

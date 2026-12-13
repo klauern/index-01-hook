@@ -61,10 +61,19 @@ func TestEvaluationExportJoinsShadowDecisionWithDeliveryObservation(t *testing.T
 	}
 }
 
+func TestEvaluationExportUndeliveredCoverage(t *testing.T) {
+	recording, now := exportEvidenceFixture(t)
+	recording.Deliveries = nil
+	_, status, err := buildEvaluationExport([]EvaluationEvidence{recording}, now)
+	if err != nil || status.UndeliveredItems != 1 || status.ImportedExamples != 0 || status.MissingExtractions != 0 {
+		t.Fatalf("undelivered extraction: %+v, %v", status, err)
+	}
+}
+
 func TestEvaluationExportMoveImportsAndRejectsOldPrediction(t *testing.T) {
 	recording, now := exportEvidenceFixture(t)
 	corpus, status := importEvaluationExport(t, recording, now)
-	if status.MoveLabels != 1 || status.EligibleExamples != 1 || status.ImportedExamples != 1 {
+	if status.MoveLabels != 1 || status.EligibleExamples != 1 || status.ImportedExamples != 1 || status.ReplayReady != 1 || status.UnlabeledItems != 0 {
 		t.Fatalf("status = %+v", status)
 	}
 	example := &corpus.Examples[0]
@@ -126,7 +135,7 @@ func TestEvaluationExportUnchangedAndUnresolvedRemainUnlabeled(t *testing.T) {
 				recording.Deliveries[0].Observation = nil
 			}
 			corpus, status := importEvaluationExport(t, recording, now)
-			if status.MoveLabels != 0 || status.EligibleExamples != 0 || corpus.Examples[0].Targets[0].Label.Status != "unlabeled" {
+			if status.MoveLabels != 0 || status.EligibleExamples != 0 || status.UnlabeledItems != 1 || status.ReplayReady != 0 || corpus.Examples[0].Targets[0].Label.Status != "unlabeled" {
 				t.Fatalf("unsupported route became a label: status=%+v label=%+v", status, corpus.Examples[0].Targets[0].Label)
 			}
 		})
@@ -160,6 +169,9 @@ func TestEvaluationExportPreservesInputOnlyAndZeroItemArchive(t *testing.T) {
 	ledger, status, err := buildEvaluationExport([]EvaluationEvidence{recording, zero}, now)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if status.MissingExtractions != 1 || status.UndeliveredItems != 0 {
+		t.Fatal("missing extraction and zero items must not count as undelivered items")
 	}
 	if len(ledger.Archive) != 2 || len(ledger.Observations) != 0 || status.OriginalInputs != 2 || status.ZeroItemExtractions != 1 || status.EligibleExamples != 0 {
 		t.Fatalf("input-only archive status = %+v", status)
@@ -198,6 +210,46 @@ func TestEvaluationExportCreatesPrivateFileAndRefusesOverwrite(t *testing.T) {
 	}
 	if err := writeEvaluationExport("-", ledger); err == nil {
 		t.Fatal("export accepted standard output")
+	}
+}
+
+func TestEvaluationOperatorPollConfigurationAndRestart(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "database.db")
+	store, err := OpenStore(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"INDEX01_DB_PATH": path}
+	status := func() evaluationExportStatus {
+		t.Helper()
+		var output bytes.Buffer
+		if err := runEvaluationOperator(ctx, []string{"evaluation-status"}, func(k string) string { return env[k] }, &output); err != nil {
+			t.Fatal(err)
+		}
+		var got evaluationExportStatus
+		if err := json.Unmarshal(output.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := status(); got.CaptureEnabled || got.AutomaticPolling || got.Poll.LastOutcome != "never" {
+		t.Fatal("unexpected initial poll status")
+	}
+	env["INDEX01_EVALUATION_RETENTION_DAYS"] = "1"
+	if got := status(); !got.AutomaticPolling || got.Poll.LastAttemptAt != nil {
+		t.Fatal("expected automatic polling without previous attempts")
+	}
+	if _, err := collectEvaluationObservations(ctx, store, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	env["INDEX01_EVALUATION_POLL_INTERVAL"] = "0"
+	got := status()
+	if !got.CaptureEnabled || got.AutomaticPolling || got.Poll.LastOutcome != "success" || got.Poll.LastSuccessAt == nil || got.Poll.LastAttemptAt == nil {
+		t.Fatal("disabled schedule lost persisted poll history")
 	}
 }
 

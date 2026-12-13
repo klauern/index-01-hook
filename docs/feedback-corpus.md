@@ -139,6 +139,11 @@ The report separately hashes the complete corpus file, so it identifies the exac
 
 ## Evaluate original inputs with the model
 
+Get approval for the exact private corpus and call budget before transmitting historical inputs.
+Set `INDEX01_APPROVED_CORPUS_SHA256` to the approved file's SHA-256 digest for that run only.
+The runner checks this value before sending any historical input. A changed file requires new approval.
+Do not compute approval automatically. This check does not replace owner consent.
+
 ```sh
 task eval-corpus-live \
   CORPUS=/private/path/routing-corpus.json \

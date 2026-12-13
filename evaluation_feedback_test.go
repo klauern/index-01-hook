@@ -26,15 +26,20 @@ type feedbackRoute struct {
 }
 
 type feedbackResult struct {
-	ID              string              `json:"id"`
-	Split           string              `json:"split"`
-	InputProvenance string              `json:"input_provenance"`
-	Trial           int                 `json:"trial"`
-	Status          string              `json:"status"`
-	BlockedReasons  []string            `json:"blocked_reasons,omitempty"`
-	Diagnostics     []string            `json:"diagnostics,omitempty"`
-	Observed        []feedbackRoute     `json:"observed_routes,omitempty"`
-	Telemetry       evaluationTelemetry `json:"telemetry"`
+	ID                     string              `json:"id"`
+	Split                  string              `json:"split"`
+	InputProvenance        string              `json:"input_provenance"`
+	Trial                  int                 `json:"trial"`
+	OriginalModel          string              `json:"original_model"`
+	OriginalPromptSHA256   string              `json:"original_prompt_sha256"`
+	EvaluationModel        string              `json:"evaluation_model,omitempty"`
+	EvaluationPromptSHA256 string              `json:"evaluation_prompt_sha256,omitempty"`
+	Clock                  string              `json:"clock,omitempty"`
+	Status                 string              `json:"status"`
+	BlockedReasons         []string            `json:"blocked_reasons,omitempty"`
+	Diagnostics            []string            `json:"diagnostics,omitempty"`
+	Observed               []feedbackRoute     `json:"observed_routes,omitempty"`
+	Telemetry              evaluationTelemetry `json:"telemetry"`
 }
 
 type feedbackReport struct {
@@ -43,8 +48,7 @@ type feedbackReport struct {
 	Mode               string                    `json:"mode"`
 	Source             evalcorpus.Source         `json:"source"`
 	CorpusSHA256       string                    `json:"corpus_sha256"`
-	PromptSHA256       string                    `json:"prompt_sha256"`
-	Model              string                    `json:"model"`
+	RunnerSourceSHA256 string                    `json:"runner_source_sha256"`
 	Routing            *evalcorpus.RoutingConfig `json:"routing"`
 	Claim              string                    `json:"claim"`
 	IdentityLimitation string                    `json:"identity_limitation"`
@@ -95,10 +99,10 @@ func TestEvaluationFeedbackCorpus(t *testing.T) {
 // runFeedbackCorpus never connects to TickTick. A custom model transport is used only by safety tests.
 func runFeedbackCorpus(corpus evalcorpus.Corpus, data []byte, mode string, modelTransport http.RoundTripper) (feedbackReport, error) {
 	digest := sha256.Sum256(data)
-	report := feedbackReport{FormatVersion: 1, FixtureVersion: corpus.FormatVersion, Mode: mode,
+	report := feedbackReport{FormatVersion: 2, FixtureVersion: corpus.FormatVersion, Mode: mode,
 		Source: corpus.Source, CorpusSHA256: hex.EncodeToString(digest[:]), Routing: corpus.Routing,
-		Coverage:     evalcorpus.SummarizeCoverage(corpus),
-		PromptSHA256: feedbackPromptHash(), Model: deepSeekModel, Trials: 1,
+		Coverage:           evalcorpus.SummarizeCoverage(corpus),
+		RunnerSourceSHA256: feedbackRunnerSourceHash(), Trials: 1,
 		Counts:             map[string]int{"pass": 0, "fail": 0, "error": 0, "skip": 0, "unsupported": 0},
 		IdentityLimitation: "Items use exact normalized title and kind identity. Paraphrases can fail. This is not semantic grading."}
 	report.Claim = "Saved-output replay checks production extraction parsing and routing. It does not measure model accuracy."
@@ -113,9 +117,11 @@ func runFeedbackCorpus(corpus evalcorpus.Corpus, data []byte, mode string, model
 		report.Counts[result.Status]++
 	}
 	eligible := 0
+	historical := corpus.Source.Kind != "synthetic"
 	for _, example := range corpus.Examples {
 		if len(evalcorpus.Eligibility(corpus, example)) == 0 {
 			eligible++
+			historical = historical || example.Input.Provenance != "synthetic"
 		}
 	}
 	preflight := ""
@@ -124,6 +130,9 @@ func runFeedbackCorpus(corpus evalcorpus.Corpus, data []byte, mode string, model
 	}
 	var budget int
 	if mode == "live" {
+		if historical && os.Getenv("INDEX01_APPROVED_CORPUS_SHA256") != report.CorpusSHA256 {
+			preflight = "live historical inputs require approval of the exact corpus digest"
+		}
 		if os.Getenv("INDEX01_RUN_LIVE_CORPUS_EVALUATION") != "1" {
 			preflight = "live corpus evaluation requires explicit opt-in"
 		}
@@ -157,7 +166,8 @@ func runFeedbackCorpus(corpus evalcorpus.Corpus, data []byte, mode string, model
 			trials = 1
 		}
 		for trial := 1; trial <= trials; trial++ {
-			result := feedbackResult{ID: example.ID, Split: example.Split, InputProvenance: example.Input.Provenance, Trial: trial}
+			result := feedbackResult{ID: example.ID, Split: example.Split, InputProvenance: example.Input.Provenance, Trial: trial,
+				OriginalModel: unknownFeedbackIdentity(example.Input.Model), OriginalPromptSHA256: unknownFeedbackIdentity(example.Input.PromptSHA256)}
 			if len(blocked) != 0 {
 				result.Status, result.BlockedReasons = "unsupported", blocked
 				appendResult(result)
@@ -191,6 +201,19 @@ func runFeedbackCorpus(corpus evalcorpus.Corpus, data []byte, mode string, model
 				appendResult(result)
 				continue
 			}
+			model := deepSeekModel
+			if mode == "live" {
+				if configured := strings.TrimSpace(os.Getenv("INDEX01_DEEPSEEK_MODEL")); configured != "" {
+					model = configured
+				}
+				if !safeProviderIdentifier(model) {
+					result.Status, result.Diagnostics = "error", []string{"invalid configured evaluation model"}
+					appendResult(result)
+					continue
+				}
+				result.EvaluationModel = model
+			}
+			result.Clock = routing.Clock
 			transport := modelTransport
 			if mode == "replay" {
 				transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -210,7 +233,7 @@ func runFeedbackCorpus(corpus evalcorpus.Corpus, data []byte, mode string, model
 			if mode == "live" {
 				token = os.Getenv("INDEX01_DEEPSEEK_TOKEN")
 			}
-			client, err := NewDeepSeekClientWithConfig(token, transport, func() time.Time { return clock }, DeepSeekClientConfig{Model: deepSeekModel, TimeZone: routing.TimeZone})
+			client, err := NewDeepSeekClientWithConfig(token, transport, func() time.Time { return clock }, DeepSeekClientConfig{Model: model, TimeZone: routing.TimeZone, CaptureEvidence: mode == "live"})
 			if err != nil {
 				result.Status, result.Diagnostics = "error", []string{"invalid extraction client configuration"}
 				appendResult(result)
@@ -230,6 +253,9 @@ func runFeedbackCorpus(corpus evalcorpus.Corpus, data []byte, mode string, model
 				}
 				appendResult(result)
 				continue
+			}
+			if mode == "live" && items.Evidence != nil {
+				result.EvaluationPromptSHA256 = items.Evidence.PromptSHA256
 			}
 			routes, err := feedbackResolveRoutes(items, *routing)
 			if err != nil {
@@ -298,7 +324,14 @@ func feedbackResolveRoutes(extraction FrozenExtraction, config evalcorpus.Routin
 	return routes, nil
 }
 
-func feedbackPromptHash() string {
+func unknownFeedbackIdentity(value string) string {
+	if value == "" {
+		return "unknown"
+	}
+	return value
+}
+
+func feedbackRunnerSourceHash() string {
 	data, err := os.ReadFile("deepseek.go")
 	if err != nil {
 		return "unavailable"
@@ -655,6 +688,86 @@ func TestEvaluationFeedbackFakeLiveTrials(t *testing.T) {
 	report, err := runFeedbackCorpus(corpus, data, "live", transport)
 	if err != nil || requests != 2 || report.GenerationCalls != 2 || report.Counts["pass"] != 2 || report.JudgeCalls != 0 {
 		t.Fatal("bounded live trials failed")
+	}
+}
+
+func TestEvaluationFeedbackPrivateApprovalBindsExactInput(t *testing.T) {
+	t.Setenv("INDEX01_RUN_LIVE_CORPUS_EVALUATION", "1")
+	t.Setenv("INDEX01_EVAL_TRIALS", "1")
+	t.Setenv("INDEX01_EVAL_CALL_BUDGET", "1")
+	t.Setenv("INDEX01_DEEPSEEK_TOKEN", "fixture")
+	corpus, _ := loadFeedbackFixture(t)
+	corpus.Examples = corpus.Examples[:1]
+	corpus.Source.Kind = "routing_feedback_ledger"
+	corpus.Examples[0].Input.Provenance = "original"
+	data, err := json.Marshal(corpus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return deepSeekFixtureOutput("approved", string(corpus.Examples[0].SavedOutput)), nil
+	})
+	t.Setenv("INDEX01_APPROVED_CORPUS_SHA256", strings.Repeat("0", 64))
+	if _, err := runFeedbackCorpus(corpus, data, "live", transport); err == nil || calls != 0 {
+		t.Fatal("wrong digest permitted model access")
+	}
+	t.Setenv("INDEX01_APPROVED_CORPUS_SHA256", fmt.Sprintf("%x", sha256.Sum256(data)))
+	if _, err := runFeedbackCorpus(corpus, data, "live", transport); err != nil || calls != 1 {
+		t.Fatal("approved fixture did not run with fake transport")
+	}
+}
+
+func TestEvaluationFeedbackIdentityAndConfiguredModel(t *testing.T) {
+	t.Setenv("INDEX01_RUN_LIVE_CORPUS_EVALUATION", "1")
+	t.Setenv("INDEX01_EVAL_TRIALS", "1")
+	t.Setenv("INDEX01_EVAL_CALL_BUDGET", "2")
+	t.Setenv("INDEX01_DEEPSEEK_TOKEN", "fixture")
+	t.Setenv("INDEX01_DEEPSEEK_MODEL", "deepseek-fixture-v2")
+	corpus, data := loadFeedbackFixture(t)
+	corpus.Examples = corpus.Examples[:2]
+	corpus.Examples[0].Input.Model = "original-model-a"
+	corpus.Examples[0].Input.PromptSHA256 = strings.Repeat("a", 64)
+	corpus.Examples[1].Input.Model = ""
+	corpus.Examples[1].Input.PromptSHA256 = ""
+	corpus.Examples[1].Routing = &evalcorpus.RoutingConfig{Clock: "2026-10-08T12:00:00Z", TimeZone: "UTC", Aliases: corpus.Routing.Aliases, DefaultProjectID: corpus.Routing.DefaultProjectID, NoteProjectID: corpus.Routing.NoteProjectID}
+	requests := 0
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requests++
+		var request deepSeekRequest
+		if json.NewDecoder(req.Body).Decode(&request) != nil || request.Model != "deepseek-fixture-v2" {
+			t.Fatal("fresh trial did not use configured model")
+		}
+		return deepSeekFixtureOutput(fmt.Sprintf("trial-%d", requests), string(corpus.Examples[requests-1].SavedOutput)), nil
+	})
+	report, err := runFeedbackCorpus(corpus, data, "live", transport)
+	if err != nil || requests != 2 || report.Results[0].EvaluationModel != "deepseek-fixture-v2" || report.Results[1].EvaluationModel != "deepseek-fixture-v2" || len(report.Results[0].EvaluationPromptSHA256) != 64 || len(report.Results[1].EvaluationPromptSHA256) != 64 || report.Results[0].Clock == report.Results[1].Clock {
+		t.Fatal("report did not preserve configured model and per-case clocks")
+	}
+	if report.Results[0].OriginalModel != "original-model-a" || report.Results[0].OriginalPromptSHA256 != strings.Repeat("a", 64) || report.Results[1].OriginalModel != "unknown" || report.Results[1].OriginalPromptSHA256 != "unknown" {
+		t.Fatal("report did not preserve original identity or mark missing identity unknown")
+	}
+	encoded, _ := json.Marshal(report)
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(encoded, &fields) != nil || fields["runner_source_sha256"] == nil || fields["original_prompt_sha256"] != nil || fields["evaluation_prompt_sha256"] != nil || fields["evaluation_model"] != nil {
+		t.Fatal("runner source identity was not separated from prompt identity")
+	}
+}
+
+func TestEvaluationFeedbackReplayPreservesPerRecordingIdentity(t *testing.T) {
+	corpus, data := loadFeedbackFixture(t)
+	corpus.Examples = corpus.Examples[:2]
+	corpus.Examples[0].Input.Model = "recorded-model-one"
+	corpus.Examples[1].Input.Model = "recorded-model-two"
+	report, err := runFeedbackCorpus(corpus, data, "replay", nil)
+	if err != nil || report.Results[0].OriginalModel != "recorded-model-one" || report.Results[1].OriginalModel != "recorded-model-two" {
+		t.Fatal("replay report did not retain each recording model")
+	}
+	encoded, _ := json.Marshal(report)
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(encoded, &fields) != nil || fields["evaluation_model"] != nil || strings.Contains(string(encoded), `"evaluation_model":`) || strings.Contains(string(encoded), `"evaluation_prompt_sha256":`) {
+		t.Fatal("replay report included an evaluation model")
 	}
 }
 
