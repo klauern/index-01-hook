@@ -120,6 +120,15 @@ tasks:
     cmds:
       - go test -run '^TestEvaluationFeedbackCorpus$' -count=1 -v .
 
+  eval-review:
+    desc: Prepare a private review batch without provider calls
+    silent: true
+    requires:
+      vars: [INPUT, OUTPUT_DIR]
+    cmds:
+      - go run ./scripts/eval-review -action prepare -input {{.INPUT | shellQuote}} -out {{.OUTPUT_DIR | shellQuote}} {{if .JOURNAL}}-journal {{.JOURNAL | shellQuote}}{{end}}
+
+
   eval-corpus-live:
     desc: Evaluate eligible original transcripts with bounded live model trials
     requires:

@@ -135,6 +135,23 @@ func TestRoutingPreferenceOverrideSurvivesLaterPolls(t *testing.T) {
 	}
 }
 
+func TestNonMoveActivityAndDisappearanceDoNotDecideRoute(t *testing.T) {
+	base := row("one", "A")
+	edited := edit(base, func(m map[string]any) {
+		current := m["observed_current"].(map[string]any)
+		current["title"] = "Edited title"
+		current["content"] = "Edited content"
+	})
+	l := compare(t, snap("01", base), snap("02", edited))
+	if len(l.Events) != 0 || l.Findings[0].Status != "unchanged" {
+		t.Fatal("item edits without a project move inferred a routing correction")
+	}
+	l = compare(t, encoded(t, l), snap("03"))
+	if len(l.Events) != 0 || l.Findings[0].Status != "not_observed" {
+		t.Fatal("disappearance inferred a correction or approval")
+	}
+}
+
 func TestProjectRenameAndMissing(t *testing.T) {
 	r := edit(row("one", "A"), func(m map[string]any) { m["observed_current"].(map[string]any)["project_name"] = "Renamed" })
 	l := compare(t, snap("01", row("one", "A")), snap("02", r))
