@@ -74,6 +74,12 @@ Run these commands inside the receiver environment:
 ```
 
 `evaluation-status` prints aggregate archive counts.
+Run it with the receiver's environment. `capture_enabled` and `automatic_polling` describe that configuration, not a remote service.
+`poll` describes the last recorded attempt and success, including manual collection. A disabled schedule does not erase previous results.
+Check the timestamps before interpreting observations. A failed batch keeps the previous observations.
+`missing_extractions` counts recordings without a frozen extraction. `zero_item_extractions` counts successful empty extractions.
+`undelivered_items` counts extracted items without a recorded delivery. `unlabeled_items` counts imported targets without a preferred route.
+`eligible_examples` counts recording groups that pass the evidence checks. `replay_ready` also requires saved output. Neither count measures accuracy.
 `evaluation-collect` performs one immediate read-only poll and prints aggregate counts.
 `evaluation-export` requires a new output path and creates the file with mode `0600`.
 Use a private path on the writable data volume. Export files do not expire with database records; remove copied exports when no longer needed.
@@ -93,6 +99,8 @@ Review exceptional moves and approve unchanged examples before using them as ref
 Each export starts from captured observations. Keep reviewed labels in the curated corpus or previous feedback ledger when importing later exports.
 
 Replay scores the archived model output against current labels. It can expose historical routing mistakes without new model calls.
+Version 2 feedback reports distinguish original model and prompt identity from the runner source hash.
+Missing historical identity is unknown. Replay does not generate a new prediction.
 Replay cannot measure a revised prompt. Use development examples to revise prompts, then evaluate independent predictions on held-out examples.
 The live evaluation command requires explicit model-call opt-in and a call budget.
 No automatic prompt tuning or production routing change occurs when the collector detects a move.

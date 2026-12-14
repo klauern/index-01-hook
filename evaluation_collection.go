@@ -25,6 +25,22 @@ type evaluationRemoteTask struct {
 // collectEvaluationObservations reads destinations without changing TickTick tasks.
 // A failed project read leaves all trusted observations unchanged.
 func collectEvaluationObservations(ctx context.Context, store *Store, client *TickTickClient) (int, error) {
+	sequence, err := store.recordEvaluationPollAttempt(context.WithoutCancel(ctx))
+	if err != nil {
+		return 0, err
+	}
+	count, collectErr := collectEvaluationObservationsInternal(ctx, store, client)
+	outcomeErr := store.recordEvaluationPollOutcome(context.WithoutCancel(ctx), sequence, collectErr == nil)
+	if collectErr != nil {
+		return 0, errors.Join(collectErr, outcomeErr)
+	}
+	if outcomeErr != nil {
+		return 0, outcomeErr
+	}
+	return count, nil
+}
+
+func collectEvaluationObservationsInternal(ctx context.Context, store *Store, client *TickTickClient) (int, error) {
 	evidence, err := store.ListEvaluationCollectionTargets(ctx)
 	if err != nil {
 		return 0, err

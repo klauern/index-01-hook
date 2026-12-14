@@ -319,6 +319,56 @@ func TestAmbiguousSourceIdentityIsRejected(t *testing.T) {
 	if _, err := Import(fixtureLedger([]json.RawMessage{to}, []sourceEvent{e, other})); err == nil {
 		t.Fatal("simultaneous move labels accepted")
 	}
+	// Equivalent RFC3339 offsets represent the same instant. Reject both input orders.
+	older := fixtureEvent("older", fixtureObservation(row, "2026-09-01T12:00:00Z"), fixtureObservation(to, "2026-09-02T06:00:00-06:00"), "inferred")
+	newer := fixtureEvent("newer", fixtureObservation(row, "2026-09-01T12:00:00Z"), fixtureObservation(to, "2026-09-02T12:00:00Z"), "inferred")
+	for _, events := range [][]sourceEvent{{newer, older}, {older, newer}} {
+		if _, err := Import(fixtureLedger([]json.RawMessage{to}, events)); err == nil {
+			t.Fatal("same-instant moves accepted")
+		}
+	}
+	// Two conflicting moves at the older instant must fail in every order with a newer move.
+	olderConflict := fixtureEvent("older-conflict", fixtureObservation(row, "2026-09-01T12:00:00Z"), fixtureObservation(fixtureCandidate("one", "other", strings.Repeat("a", 64), 0), "2026-09-02T12:00:00Z"), "inferred")
+	newer.To.ObservedAt = "2026-09-03T12:00:00Z"
+	newer.From.ObservedAt = "2026-09-02T12:00:00Z"
+	permutations := [][]sourceEvent{
+		{older, olderConflict, newer}, {older, newer, olderConflict},
+		{olderConflict, older, newer}, {olderConflict, newer, older},
+		{newer, older, olderConflict}, {newer, olderConflict, older},
+	}
+	for _, events := range permutations {
+		if _, err := Import(fixtureLedger([]json.RawMessage{to}, events)); err == nil {
+			t.Fatalf("conflicting moves accepted in order %s, %s, %s", events[0].ID, events[1].ID, events[2].ID)
+		}
+	}
+}
+
+func TestMoveEventsAreIndexedPerTaskAndSelectLatest(t *testing.T) {
+	fp1, fp2 := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	one := fixtureCandidate("one", "home", fp1, 0)
+	oneWork := fixtureCandidate("one", "work", fp1, 0)
+	two := fixtureCandidate("two", "home", fp2, 0)
+	twoWork := fixtureCandidate("two", "work", fp2, 0)
+	makeEvent := func(id string, from, to json.RawMessage, start, end string) sourceEvent {
+		return fixtureEvent(id, fixtureObservation(from, start), fixtureObservation(to, end), "inferred")
+	}
+	first := makeEvent("first", one, oneWork, "2026-09-01T10:00:00Z", "2026-09-02T10:00:00Z")
+	second := makeEvent("second", one, oneWork, "2026-09-02T10:00:00Z", "2026-09-03T10:00:00Z")
+	otherTask := makeEvent("other-task", two, twoWork, "2026-09-01T10:00:00Z", "2026-09-02T10:00:00Z")
+	corpus, err := Import(fixtureLedger([]json.RawMessage{oneWork, twoWork}, []sourceEvent{second, otherTask, first}))
+	if err != nil {
+		t.Fatalf("independent tasks or older event rejected: %v", err)
+	}
+	for _, example := range corpus.Examples {
+		for _, target := range example.Targets {
+			if target.TaskID == "one" && target.Label.EventID != "second" {
+				t.Fatalf("latest event = %q, want second", target.Label.EventID)
+			}
+			if target.TaskID == "two" && target.Label.EventID != "other-task" {
+				t.Fatalf("distinct task event = %q, want other-task", target.Label.EventID)
+			}
+		}
+	}
 }
 
 func TestEligibilityChecksMatchingConfigurationAndIndices(t *testing.T) {

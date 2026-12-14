@@ -26,6 +26,7 @@
     "persistence": [
       "database_security.go",
       "evaluation_evidence.go",
+      "evaluation_poll_health.go",
       "migrations/001_initial.sql",
       "migrations/002_delivery_queue.sql",
       "migrations/003_worker_state.sql",
@@ -37,6 +38,7 @@
       "migrations/009_typesafe_verification.sql",
       "migrations/010_typesafe_shadow.sql",
       "migrations/011_typesafe_shadow_metrics.sql",
+      "migrations/012_evaluation_poll_health.sql",
       "queue.go",
       "retention.go",
       "store.go"

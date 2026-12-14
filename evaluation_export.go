@@ -55,17 +55,24 @@ type evaluationExportLedger struct {
 }
 
 type evaluationExportStatus struct {
-	State                  string `json:"state"`
-	Recordings             int    `json:"recordings"`
-	OriginalInputs         int    `json:"original_inputs"`
-	FrozenExtractions      int    `json:"frozen_extractions"`
-	ZeroItemExtractions    int    `json:"zero_item_extractions"`
-	DeliveryItems          int    `json:"delivery_items"`
-	VerifiedObservations   int    `json:"verified_observations"`
-	UnresolvedObservations int    `json:"unresolved_observations"`
-	MoveLabels             int    `json:"move_labels"`
-	EligibleExamples       int    `json:"eligible_examples"`
-	ImportedExamples       int    `json:"imported_examples"`
+	State                  string               `json:"state"`
+	Recordings             int                  `json:"recordings"`
+	OriginalInputs         int                  `json:"original_inputs"`
+	FrozenExtractions      int                  `json:"frozen_extractions"`
+	ZeroItemExtractions    int                  `json:"zero_item_extractions"`
+	DeliveryItems          int                  `json:"delivery_items"`
+	VerifiedObservations   int                  `json:"verified_observations"`
+	UnresolvedObservations int                  `json:"unresolved_observations"`
+	MoveLabels             int                  `json:"move_labels"`
+	EligibleExamples       int                  `json:"eligible_examples"`
+	ImportedExamples       int                  `json:"imported_examples"`
+	MissingExtractions     int                  `json:"missing_extractions"`
+	UndeliveredItems       int                  `json:"undelivered_items"`
+	UnlabeledItems         int                  `json:"unlabeled_items"`
+	ReplayReady            int                  `json:"replay_ready"`
+	CaptureEnabled         bool                 `json:"capture_enabled"`
+	AutomaticPolling       bool                 `json:"automatic_polling"`
+	Poll                   evaluationPollHealth `json:"poll"`
 }
 
 func runEvaluationOperator(ctx context.Context, args []string, getenv func(string) string, output io.Writer) error {
@@ -108,6 +115,19 @@ func runEvaluationOperator(ctx context.Context, args []string, getenv func(strin
 	if err != nil {
 		return err
 	}
+	var cfg Config
+	if err := cfg.loadEvaluationRetention(getenv); err != nil {
+		return err
+	}
+	if err := cfg.loadEvaluationPolling(getenv); err != nil {
+		return err
+	}
+	status.CaptureEnabled = cfg.EvaluationRetention > 0
+	status.AutomaticPolling = status.CaptureEnabled && cfg.EvaluationPollInterval > 0
+	status.Poll, err = store.evaluationPollHealth(ctx)
+	if err != nil {
+		return err
+	}
 	if args[0] == "evaluation-export" {
 		if err := writeEvaluationExport(args[1], ledger); err != nil {
 			return err
@@ -134,10 +154,19 @@ func buildEvaluationExport(evidence []EvaluationEvidence, now time.Time) (evalua
 			status.OriginalInputs++
 		}
 		if recording.Extraction == nil {
+			status.MissingExtractions++
 			continue
 		}
 		status.FrozenExtractions++
-		if len(frozenItems(*recording.Extraction)) == 0 {
+		items := len(frozenItems(*recording.Extraction))
+		delivered := make(map[int]bool, len(recording.Deliveries))
+		for _, delivery := range recording.Deliveries {
+			if delivery.ItemIndex >= 0 && delivery.ItemIndex < items {
+				delivered[delivery.ItemIndex] = true
+			}
+		}
+		status.UndeliveredItems += items - len(delivered)
+		if items == 0 {
 			status.ZeroItemExtractions++
 		}
 		for _, delivery := range recording.Deliveries {
@@ -191,12 +220,11 @@ func buildEvaluationExport(evidence []EvaluationEvidence, now time.Time) (evalua
 		if err != nil {
 			return ledger, status, fmt.Errorf("validate evaluation export: %w", err)
 		}
-		status.ImportedExamples = len(corpus.Examples)
-		for _, example := range corpus.Examples {
-			if len(evalcorpus.Eligibility(corpus, example)) == 0 {
-				status.EligibleExamples++
-			}
-		}
+		coverage := evalcorpus.SummarizeCoverage(corpus)
+		status.ImportedExamples = coverage.Recordings
+		status.EligibleExamples = coverage.Ready
+		status.ReplayReady = coverage.ReplayReady
+		status.UnlabeledItems = coverage.LabelStatus["unlabeled"]
 	}
 	return ledger, status, nil
 }
