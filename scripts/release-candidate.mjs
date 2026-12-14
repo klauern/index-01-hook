@@ -5,6 +5,32 @@ import { writeFileSync } from "node:fs";
 export const REPOSITORY = "klauern/index-01-hook";
 const MARKER = "<!-- release-candidate:";
 const VERSION_RE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const MANUAL_ROLLUP_BASELINE = "07853996fb6e1407833c16a28b2f84ca3d789ff2";
+const MANUAL_ROLLUP_MERGE = "4b7aa0513a66e7b29355905f63026797e5590008";
+const MANUAL_ROLLUP_VERSION = "v0.4.1";
+
+/** Validate the one approved manual release before counting its first-parent prefix. */
+async function verifyManualRollup(api, releases, merges) {
+  const candidates = releases.filter((r) => r.tag_name === MANUAL_ROLLUP_VERSION);
+  const [release] = candidates;
+  if (candidates.length !== 1 || release.draft !== false || release.prerelease !== false ||
+      String(release.body ?? "").includes(MARKER)) {
+    throw new Error("Expected exactly one published manual v0.4.1 rollup");
+  }
+  const files = ["THIRD_PARTY_NOTICES.txt", "checksums.txt", "index-01-hook-source.spdx.json"];
+  for (const platform of ["darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"]) {
+    files.push(`index-01-hook_${MANUAL_ROLLUP_VERSION}_${platform}`);
+  }
+  const expected = new Set(files.flatMap((file) => [file, `${file}.sigstore.json`]));
+  if (!Array.isArray(release.assets) || release.assets.length !== expected.size ||
+      release.assets.some((asset) => asset?.state !== "uploaded" || !expected.delete(asset.name))) {
+    throw new Error("Manual v0.4.1 rollup assets are invalid");
+  }
+  if (!merges.some((merge) => merge.pr === 95 && merge.commit === MANUAL_ROLLUP_MERGE)) {
+    throw new Error("Manual v0.4.1 rollup is not the approved first-parent merge");
+  }
+  await tagCommit(api, MANUAL_ROLLUP_VERSION, MANUAL_ROLLUP_MERGE);
+}
 
 /** Check the version selected by Release Drafter against the frozen labels. */
 export function expectedVersion(previous, labels) {
@@ -223,6 +249,10 @@ export async function selectCandidate({ api, git = run, baseline }) {
   const managed = drafts.filter((r) => String(r.body ?? "").includes(MARKER));
   if (managed.length > 1 || drafts.length !== managed.length) throw new Error("Unrelated or multiple draft releases exist; refusing to proceed");
   const published = new Set();
+  if (baseline === MANUAL_ROLLUP_BASELINE) {
+    await verifyManualRollup(api, releases, merges);
+    for (const commit of commits.slice(0, commits.indexOf(MANUAL_ROLLUP_MERGE) + 1)) published.add(commit);
+  }
   for (const release of releases.filter((r) => !r.draft && String(r.body ?? "").includes(MARKER))) {
     const manifest = parseManifest(release.body);
     if (manifest.baseline !== baseline || release.tag_name !== manifest.version || release.target_commitish !== manifest.commit || !commits.includes(manifest.commit) || release.prerelease || release.assets?.length !== 14) throw new Error("Published release candidate identity is invalid");

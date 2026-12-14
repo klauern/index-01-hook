@@ -167,6 +167,51 @@ test("a verified published candidate advances the queue without requiring retain
   assert.equal(f.reads.some((p) => p.startsWith("actions/") && p.includes(commit1)), false);
 });
 
+test("approved manual v0.4.1 rollup covers only its exact first-parent prefix", async () => {
+  const approvedBaseline = "07853996fb6e1407833c16a28b2f84ca3d789ff2";
+  const rollupMerge = "4b7aa0513a66e7b29355905f63026797e5590008";
+  const earlierMerge = "aa8ffc689610bad7be04b03b43ee3e20d69d14be";
+  const names = [
+    "THIRD_PARTY_NOTICES.txt", "checksums.txt", "index-01-hook-source.spdx.json",
+    "index-01-hook_v0.4.1_darwin_amd64", "index-01-hook_v0.4.1_darwin_arm64",
+    "index-01-hook_v0.4.1_linux_amd64", "index-01-hook_v0.4.1_linux_arm64",
+  ];
+  const assets = names.flatMap((name) => [name, `${name}.sigstore.json`]).map((name) => ({ name, state: "uploaded" }));
+  const release = { draft: false, prerelease: false, tag_name: "v0.4.1", target_commitish: "main", assets };
+  const run = async ({ releases = [release], tagTarget = rollupMerge, pr = 95, later = true } = {}) => {
+    const f = fixture({ releases });
+    for (const [number, sha] of [[48, earlierMerge], [pr, rollupMerge]]) {
+      f.prs.set(number, { ...f.prs.get(2), number, merge_commit_sha: sha });
+    }
+    const git = (command, args) => {
+      if (args[0] === "rev-list") {
+        const prefix = [rollupMerge, commit1, earlierMerge, approvedBaseline];
+        return (later ? [commit2, ...prefix] : prefix).join("\n");
+      }
+      if (args[0] === "rev-parse" && args[1] === `${commit2}^1`) return rollupMerge;
+      return f.git(command, args);
+    };
+    const api = async (path, ...args) => {
+      if (path === "git/ref/tags/v0.4.1") return { object: { type: "tag", sha: tagSHA } };
+      if (path === `git/tags/${tagSHA}`) return { tag: "v0.4.1", object: { type: "commit", sha: tagTarget } };
+      return f.api(path, ...args);
+    };
+    return selectCandidate({ api, git, baseline: approvedBaseline });
+  };
+  assert.equal((await run({ later: false })).pending, false);
+  const next = await run();
+  assert.equal(next.commit, commit2);
+  assert.equal(next.base_version, "v0.4.1");
+  assert.equal(next.from, rollupMerge);
+  await assert.rejects(run({ tagTarget: earlierMerge }), /different commit/);
+  await assert.rejects(run({ pr: 96 }), /first-parent merge/);
+  await assert.rejects(run({ releases: [] }), /published manual/);
+  await assert.rejects(run({ releases: [{ ...release, prerelease: true }] }), /published manual/);
+  for (const invalid of [assets.slice(1), [...assets.slice(1), assets[1]], [{ ...assets[0], state: "new" }, ...assets.slice(1)]]) {
+    await assert.rejects(run({ releases: [{ ...release, assets: invalid }] }), /assets are invalid/);
+  }
+});
+
 test("queue rejects unrelated drafts, invalid published markers, and invalid baselines", async () => {
   const unrelated = fixture({ releases: [rawDraft()] });
   await assert.rejects(selectCandidate({ ...unrelated, baseline }), /Unrelated/);
