@@ -21,6 +21,14 @@ func (h *testHandler) Authorize(context.Context, Request) error {
 	return h.authorize
 }
 func (h *testHandler) Execute(context.Context, Request) error { h.calls.Add(1); return h.execute }
+
+func closeTestRunner(t *testing.T, r *Runner) {
+	t.Helper()
+	if err := r.Close(); err != nil {
+		t.Errorf("close runner: %v", err)
+	}
+}
+
 func openTest(t *testing.T, path string, h Handler) *Runner {
 	t.Helper()
 	r, e := Open(context.Background(), path, Registry{"test": h})
@@ -52,7 +60,7 @@ func TestReplayConcurrentAndReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = openTest(t, path, h)
-	defer r.Close()
+	defer closeTestRunner(t, r)
 	o := r.Run(context.Background(), []Request{{ID: "once", Name: "test"}})
 	if o[0].Status != "succeeded" || h.calls.Load() != 1 {
 		t.Fatalf("replay outcome=%+v calls=%d", o[0], h.calls.Load())
@@ -67,7 +75,7 @@ func TestValidationAndPermissionAreSeparateAndFailClosed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := &testHandler{validate: tc.v, authorize: tc.a}
 			r := openTest(t, t.TempDir()+"/a.db", h)
-			defer r.Close()
+			defer closeTestRunner(t, r)
 			o := r.Run(context.Background(), []Request{{ID: "x", Name: "test"}})
 			if o[0].Status != "rejected" || o[0].Reason != tc.want || h.calls.Load() != 0 {
 				t.Fatalf("outcome=%+v calls=%d", o[0], h.calls.Load())
@@ -78,7 +86,7 @@ func TestValidationAndPermissionAreSeparateAndFailClosed(t *testing.T) {
 func TestUnsupportedDependencyAndIndependentAction(t *testing.T) {
 	h := &testHandler{}
 	r := openTest(t, t.TempDir()+"/a.db", h)
-	defer r.Close()
+	defer closeTestRunner(t, r)
 	o := r.Run(context.Background(), []Request{{ID: "bad", Name: "unknown"}, {ID: "blocked", Name: "test", DependsOn: []string{"bad"}}, {ID: "independent", Name: "test"}})
 	if o[0].Reason != "unsupported action" || o[1].Reason == "" || o[2].Status != "succeeded" || h.calls.Load() != 1 {
 		t.Fatalf("outcomes=%+v calls=%d", o, h.calls.Load())
@@ -87,7 +95,7 @@ func TestUnsupportedDependencyAndIndependentAction(t *testing.T) {
 func TestUncertainResultDoesNotRetry(t *testing.T) {
 	h := &testHandler{execute: errors.New("connection lost")}
 	r := openTest(t, t.TempDir()+"/a.db", h)
-	defer r.Close()
+	defer closeTestRunner(t, r)
 	q := []Request{{ID: "uncertain", Name: "test"}}
 	first := r.Run(context.Background(), q)
 	second := r.Run(context.Background(), q)
@@ -98,7 +106,7 @@ func TestUncertainResultDoesNotRetry(t *testing.T) {
 func TestRejectsCyclesAndChangedReplay(t *testing.T) {
 	h := &testHandler{}
 	r := openTest(t, t.TempDir()+"/a.db", h)
-	defer r.Close()
+	defer closeTestRunner(t, r)
 	cycle := r.Run(context.Background(), []Request{{ID: "a", Name: "test", DependsOn: []string{"b"}}, {ID: "b", Name: "test", DependsOn: []string{"a"}}})
 	if cycle[0].Status != "skipped" || cycle[1].Status != "skipped" || h.calls.Load() != 0 {
 		t.Fatalf("cycle outcomes=%+v calls=%d", cycle, h.calls.Load())
@@ -120,7 +128,7 @@ func TestRejectsCyclesAndChangedReplay(t *testing.T) {
 func TestDuplicateIDsDoNotPoisonLaterClaim(t *testing.T) {
 	h := &testHandler{}
 	r := openTest(t, t.TempDir()+"/a.db", h)
-	defer r.Close()
+	defer closeTestRunner(t, r)
 	duplicate := r.Run(context.Background(), []Request{{ID: "same", Name: "test"}, {ID: "same", Name: "test", Target: "other"}})
 	if duplicate[0].Status != "rejected" || duplicate[1].Status != "rejected" {
 		t.Fatalf("duplicate outcomes=%+v", duplicate)
@@ -134,7 +142,7 @@ func TestDuplicateIDsDoNotPoisonLaterClaim(t *testing.T) {
 func TestInvalidIdentitiesAndJSONNeverExecute(t *testing.T) {
 	h := &testHandler{}
 	r := openTest(t, t.TempDir()+"/a.db", h)
-	defer r.Close()
+	defer closeTestRunner(t, r)
 	out := r.Run(context.Background(), []Request{
 		{ID: "", Name: "test"},
 		{ID: "named", Name: ""},
@@ -173,7 +181,7 @@ func TestDependencySkipsPersistAcrossReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = openTest(t, path, h)
-	defer r.Close()
+	defer closeTestRunner(t, r)
 	replayed := r.Run(context.Background(), []Request{{ID: "blocked", Name: "test", DependsOn: []string{"missing"}}})
 	if replayed[0].Status != "skipped" || replayed[0].Reason != "invalid dependency graph" || h.calls.Load() != 0 {
 		t.Fatalf("replayed=%+v calls=%d", replayed[0], h.calls.Load())
@@ -202,7 +210,7 @@ func TestConcurrentOpenInitializesOneJournal(t *testing.T) {
 		case err := <-errs:
 			t.Fatalf("concurrent open: %v", err)
 		case runner := <-runners:
-			defer runner.Close()
+			defer closeTestRunner(t, runner)
 		}
 	}
 }
@@ -258,14 +266,12 @@ func TestConcurrentPrerequisiteWaitsWithoutClaimingDependents(t *testing.T) {
 func TestReplayPrecedesChangedPermissionAndConcurrentOpenersDoNotDuplicate(t *testing.T) {
 	path := t.TempDir() + "/a.db"
 	firstHandler := &testHandler{}
-	first := openTest(t, path, firstHandler)
 	secondHandler := &testHandler{authorize: errors.New("permission changed")}
 	second := openTest(t, path, secondHandler)
 	started := make(chan struct{})
 	release := make(chan struct{})
 	blocking := &blockingHandler{testHandler: firstHandler, started: started, release: release}
-	_ = first.Close()
-	first = openTest(t, path, blocking)
+	first := openTest(t, path, blocking)
 	request := []Request{{ID: "shared", Name: "test"}}
 	firstDone := make(chan []Outcome, 1)
 	go func() { firstDone <- first.Run(context.Background(), request) }()
@@ -286,7 +292,7 @@ func TestReplayPrecedesChangedPermissionAndConcurrentOpenersDoNotDuplicate(t *te
 	}
 	changedPermission := &testHandler{authorize: errors.New("revoked")}
 	reopened := openTest(t, path, changedPermission)
-	defer reopened.Close()
+	defer closeTestRunner(t, reopened)
 	replay := reopened.Run(context.Background(), request)
 	if replay[0].Status != "succeeded" || changedPermission.calls.Load() != 0 || changedPermission.authorizations.Load() != 0 {
 		t.Fatalf("replay=%+v execute calls=%d", replay[0], changedPermission.calls.Load())
@@ -315,9 +321,47 @@ func (h *blockingHandler) Execute(context.Context, Request) error {
 	return nil
 }
 
+func TestRunningClaimsRemainRunningAfterRestart(t *testing.T) {
+	path := t.TempDir() + "/actions.db"
+	h := &testHandler{}
+	r := openTest(t, path, h)
+	parent := Request{ID: "parent", Name: "test"}
+	transient := Request{ID: "transient", Name: "test", DependsOn: []string{"parent"}}
+	persisted := Request{ID: "persisted", Name: "test", DependsOn: []string{"parent"}}
+	for _, request := range []Request{parent, persisted} {
+		hash, err := requestHash(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if claimed, _ := r.claim(context.Background(), request, hash); !claimed {
+			t.Fatalf("claim failed for %q", request.ID)
+		}
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r = openTest(t, path, h)
+	defer closeTestRunner(t, r)
+
+	outcomes := r.Run(context.Background(), []Request{parent, transient, persisted})
+	if outcomes[0].Status != "running" || outcomes[1].Status != "waiting" || outcomes[2].Status != "running" {
+		t.Fatalf("restart outcomes=%+v", outcomes)
+	}
+	var count int
+	if err := r.db.QueryRow(`SELECT count(*) FROM action_runs WHERE id='transient'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("transient dependent has %d journal rows", count)
+	}
+	if h.calls.Load() != 0 || h.authorizations.Load() != 0 {
+		t.Fatalf("handler calls=%d authorizations=%d", h.calls.Load(), h.authorizations.Load())
+	}
+}
+
 func TestFinishRequiresOneUpdatedClaim(t *testing.T) {
 	r := openTest(t, t.TempDir()+"/a.db", &testHandler{})
-	defer r.Close()
+	defer closeTestRunner(t, r)
 	q := Request{ID: "finish", Name: "test"}
 	hash, err := requestHash(q)
 	if err != nil {
