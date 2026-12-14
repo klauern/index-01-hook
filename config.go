@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ type Config struct {
 	EvaluationRetention       time.Duration
 	EvaluationPollInterval    time.Duration
 	Token                     string
+	ReadinessToken            string
 	DBPath                    string
 	ListenAddr                string
 	MaxBodyBytes              int64
@@ -43,6 +45,7 @@ type Config struct {
 func LoadConfig(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		Token:                    getenv("INDEX01_WEBHOOK_TOKEN"),
+		ReadinessToken:           getenv("INDEX01_READINESS_TOKEN"),
 		DBPath:                   getenv("INDEX01_DB_PATH"),
 		ListenAddr:               getenv("INDEX01_LISTEN_ADDR"),
 		MaxBodyBytes:             defaultMaxBodyBytes,
@@ -156,7 +159,7 @@ func (cfg *Config) loadTypeSafeProvider(getenv func(string) string) error {
 
 // loadDeepSeekProvider applies one configuration stage without changing validation order.
 func (cfg *Config) loadDeepSeekProvider(getenv func(string) string) error {
-	if err := validateWebhookTokenWithLegacy(cfg.Token, cfg.AllowLegacyWebhookToken); err != nil {
+	if err := validateCredentialSeparation(cfg.Token, cfg.ReadinessToken, cfg.AllowLegacyWebhookToken); err != nil {
 		return err
 	}
 	if strings.TrimSpace(cfg.DeepSeekToken) == "" {
@@ -296,6 +299,22 @@ func validateWebhookToken(token string) error {
 
 // Legacy mode preserves an existing sender credential during a coordinated upgrade.
 // New deployments retain the default 32-byte requirement.
+func validateCredentialSeparation(webhookToken, readinessToken string, legacy bool) error {
+	if err := validateWebhookTokenWithLegacy(webhookToken, legacy); err != nil {
+		return err
+	}
+	if readinessToken == "" {
+		return nil
+	}
+	if err := validateCredentialToken(readinessToken, minWebhookTokenBytes, "INDEX01_READINESS_TOKEN"); err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(webhookToken), []byte(readinessToken)) == 1 {
+		return fmt.Errorf("INDEX01_READINESS_TOKEN must differ from INDEX01_WEBHOOK_TOKEN")
+	}
+	return nil
+}
+
 func validateWebhookTokenWithLegacy(token string, legacy bool) error {
 	if strings.TrimSpace(token) == "" {
 		return fmt.Errorf("INDEX01_WEBHOOK_TOKEN is required")
@@ -304,11 +323,15 @@ func validateWebhookTokenWithLegacy(token string, legacy bool) error {
 	if legacy {
 		minimum = 14
 	}
+	return validateCredentialToken(token, minimum, "INDEX01_WEBHOOK_TOKEN")
+}
+
+func validateCredentialToken(token string, minimum int, variable string) error {
 	if len(token) < minimum {
-		return fmt.Errorf("INDEX01_WEBHOOK_TOKEN must be at least %d bytes", minimum)
+		return fmt.Errorf("%s must be at least %d bytes", variable, minimum)
 	}
 	if strings.IndexFunc(token, unicode.IsSpace) >= 0 {
-		return fmt.Errorf("INDEX01_WEBHOOK_TOKEN must not contain whitespace")
+		return fmt.Errorf("%s must not contain whitespace", variable)
 	}
 	return nil
 }

@@ -189,6 +189,7 @@ func exampleEnvironmentValues(contents string) map[string]string {
 func TestExampleEnvironmentValuesAreEmpty(t *testing.T) {
 	required := []string{
 		"INDEX01_WEBHOOK_TOKEN",
+		"INDEX01_READINESS_TOKEN",
 		"INDEX01_DEEPSEEK_TOKEN",
 		"INDEX01_TICKTICK_TOKEN",
 		"INDEX01_TICKTICK_DEFAULT_PROJECT_ID",

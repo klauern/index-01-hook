@@ -15,6 +15,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 )
@@ -60,10 +61,11 @@ func webhookRejectionReason(err error) string {
 }
 
 type webhookServer struct {
-	store        *Store
-	token        string
-	maxBodyBytes int64
-	logger       *slog.Logger
+	store          *Store
+	token          string
+	readinessToken string
+	maxBodyBytes   int64
+	logger         *slog.Logger
 }
 
 type parsedWebhook struct {
@@ -78,14 +80,22 @@ type parsedWebhook struct {
 	audioDigest      string
 }
 
-func NewHandler(store *Store, token string, maxBodyBytes int64, logger *slog.Logger) http.Handler {
-	server := &webhookServer{store: store, token: token, maxBodyBytes: maxBodyBytes, logger: logger}
+func NewHandler(store *Store, token, readinessToken string, maxBodyBytes int64, logger *slog.Logger) http.Handler {
+	server := &webhookServer{store: store, token: token, readinessToken: readinessToken, maxBodyBytes: maxBodyBytes, logger: logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /webhook", server.handleWebhook)
 	mux.HandleFunc("GET /healthz", server.handleHealth)
 	mux.HandleFunc("GET /statusz", server.handleOperationalStatus)
 	mux.HandleFunc("GET /readyz", server.handleReadiness)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// ServeMux redirects unclean paths. Never redirect a credential-bearing request.
+		escaped := r.URL.EscapedPath()
+		if path.Clean(escaped) != escaped {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *webhookServer) handleWebhook(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +103,7 @@ func (s *webhookServer) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		s.rejectWebhook(w, http.StatusRequestHeaderFieldsTooLarge, "request_headers_invalid", "request headers are too large or invalid")
 		return
 	}
-	if reasonCode := s.authorizationRejectionReason(r); reasonCode != "" {
+	if reasonCode := authorizationRejectionReason(r, s.token); reasonCode != "" {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="index01"`)
 		s.rejectWebhook(w, http.StatusUnauthorized, reasonCode, "unauthorized")
 		return
@@ -153,7 +163,7 @@ func (s *webhookServer) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, receipt)
 }
 
-func (s *webhookServer) authorizationRejectionReason(r *http.Request) string {
+func authorizationRejectionReason(r *http.Request, expectedToken string) string {
 	values := r.Header.Values("Authorization")
 	if len(values) == 0 {
 		return "missing_authorization"
@@ -161,7 +171,10 @@ func (s *webhookServer) authorizationRejectionReason(r *http.Request) string {
 	if len(values) != 1 {
 		return "duplicate_authorization"
 	}
-	expected := "Bearer " + s.token
+	if expectedToken == "" {
+		return "invalid_authorization"
+	}
+	expected := "Bearer " + expectedToken
 	provided := values[0]
 	if len(provided) != len(expected) {
 		return "invalid_authorization"
@@ -191,7 +204,12 @@ func (s *webhookServer) handleOperationalStatus(w http.ResponseWriter, r *http.R
 }
 
 func (s *webhookServer) handleReadiness(w http.ResponseWriter, r *http.Request) {
-	if reasonCode := s.authorizationRejectionReason(r); reasonCode != "" {
+	// GET patterns also match HEAD and escaped paths. Accept only the literal target.
+	if r.Method != http.MethodGet || r.RequestURI != "/readyz" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if reasonCode := authorizationRejectionReason(r, s.readinessToken); reasonCode != "" {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="index01-status"`)
 		s.logger.Warn("rejected readiness check", "reason_code", reasonCode, "status_code", http.StatusUnauthorized)
 		writeError(w, http.StatusUnauthorized, "unauthorized")

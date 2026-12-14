@@ -6,10 +6,11 @@ response and `X-Content-Type-Options: nosniff`.
 
 ## Authentication
 
-`POST /webhook` and `GET /readyz` require exactly one matching header:
+These two routes each require one `Authorization` header with a distinct credential:
 
 ```text
-Authorization: Bearer <INDEX01_WEBHOOK_TOKEN>
+POST /webhook  Authorization: Bearer <INDEX01_WEBHOOK_TOKEN>
+GET  /readyz   Authorization: Bearer <INDEX01_READINESS_TOKEN>
 ```
 
 The header value must match the configured token. Missing, duplicate, or
@@ -167,7 +168,9 @@ latency threshold and the other health reasons control the degraded result.
 
 ## `GET /readyz`
 
-This route requires the same single matching Bearer header as `/webhook`. It
+Use the exact path without a query string. Do not follow redirects.
+If `INDEX01_READINESS_TOKEN` is empty or unset, this route returns `401`.
+The webhook token is not valid here. An authenticated request
 returns the same safe aggregate report and status behavior as `/statusz`:
 `200` for `status:"ok"`, or `503` for `status:"degraded"`.
 

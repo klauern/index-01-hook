@@ -88,6 +88,8 @@ and [architecture reference](docs/architecture.md).
 
 The public HTTPS surface should expose only `POST /webhook` and authenticated
 `GET /readyz`. Keep `GET /healthz` and `GET /statusz` on the private network.
+Set `INDEX01_READINESS_TOKEN` separately for monitoring. Without it, `/readyz`
+returns `401`. The webhook token no longer grants readiness access.
 All JSON responses use `Cache-Control: no-store`.
 
 A new accepted webhook returns `202`. A semantic duplicate returns `200`.

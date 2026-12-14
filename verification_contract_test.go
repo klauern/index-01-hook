@@ -124,7 +124,7 @@ func TestOperationalAggregateReadsExcludeVerificationEvidenceAndDoNotWrite(t *te
 	if err := store.db.QueryRowContext(ctx, "SELECT total_changes()").Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	handler := NewHandler(store, "synthetic-token", 1<<20, nil)
+	handler := NewHandler(store, "synthetic-token", "", 1<<20, nil)
 	for range 2 {
 		snapshot, err := store.OperationalStatus(ctx)
 		if err != nil {

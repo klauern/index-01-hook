@@ -272,13 +272,16 @@ kubectl --context="$KUBE_CONTEXT" rollout status \
   deployment/index-01-hook -n index-01-hook --timeout=180s
 ```
 
-Verify the external ready endpoint over HTTPS. Load the token from a protected
+For external checks, set `INDEX01_READINESS_TOKEN` before rollout. See [credential migration](configuration.md#readiness-credential-migration).
+Give the monitor only a dedicated copy of that value, not access to the application Secret.
+Load the readiness token from a protected
 environment or secret manager. Do not paste the token into shell history:
 
 ```sh
-curl --fail-with-body --silent --show-error \
-  --header "Authorization: Bearer ${INDEX01_WEBHOOK_TOKEN}" \
-  "https://${KUBE_INGRESS_HOST}/readyz"
+printf 'Authorization: Bearer %s\n' "${INDEX01_READINESS_TOKEN:?required}" | \
+  curl --disable --fail-with-body --silent --show-error --header @- \
+    --proto '=https' --max-redirs 0 \
+    "https://${KUBE_INGRESS_HOST}/readyz"
 ```
 
 The endpoint must return `200` for a healthy worker. A `503` response can report
@@ -328,7 +331,7 @@ The baseline NetworkPolicy default-denies ingress and egress for all pods in the
 namespace. It allows application ingress on TCP port `8080` from any source that
 the cluster network can route to the Pod. Standard NetworkPolicy cannot inspect
 HTTP methods or URL paths, so this rule cannot distinguish public routes from
-private routes. The application still requires the webhook Bearer token for
+private routes. The application requires separate Bearer tokens for
 `POST /webhook` and `GET /readyz`; `/healthz` and `/statusz` remain unauthenticated
 and must be treated as reachable by any source that can reach port `8080`. The
 portable baseline does not provide shared-cluster isolation. Use a dedicated
@@ -448,9 +451,10 @@ waits for rollout health, and then releases the Lease.
 Verify the external ready endpoint after the script succeeds:
 
 ```sh
-curl --fail-with-body --silent --show-error \
-  --header "Authorization: Bearer ${INDEX01_WEBHOOK_TOKEN}" \
-  "https://${KUBE_INGRESS_HOST}/readyz"
+printf 'Authorization: Bearer %s\n' "${INDEX01_READINESS_TOKEN:?required}" | \
+  curl --disable --fail-with-body --silent --show-error --header @- \
+    --proto '=https' --max-redirs 0 \
+    "https://${KUBE_INGRESS_HOST}/readyz"
 ```
 
 If restore fails, stop. The script scales the Deployment back to zero when

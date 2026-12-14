@@ -31,6 +31,7 @@ cat >"$env_file" <<EOF
 INDEX01_IMAGE=index-01-hook:local
 INDEX01_HOST_PORT=18080
 INDEX01_WEBHOOK_TOKEN=$webhook_value
+INDEX01_READINESS_TOKEN=synthetic-readiness-token-0123456789abcdef
 INDEX01_DEEPSEEK_TOKEN=$deepseek_value
 INDEX01_TICKTICK_TOKEN=$ticktick_value
 INDEX01_TICKTICK_DEFAULT_PROJECT_ID=synthetic-task-project
@@ -43,7 +44,7 @@ INDEX01_WORKER_OWNER=synthetic-worker
 EOF
 
 compose() {
-	env -u INDEX01_IMAGE -u INDEX01_HOST_PORT -u INDEX01_WEBHOOK_TOKEN -u INDEX01_DEEPSEEK_TOKEN \
+	env -u INDEX01_IMAGE -u INDEX01_HOST_PORT -u INDEX01_WEBHOOK_TOKEN -u INDEX01_READINESS_TOKEN -u INDEX01_DEEPSEEK_TOKEN \
 		-u INDEX01_TICKTICK_TOKEN -u INDEX01_TICKTICK_DEFAULT_PROJECT_ID \
 		-u INDEX01_TICKTICK_NOTE_PROJECT_ID -u INDEX01_DEEPSEEK_MODEL \
 		-u INDEX01_TIME_ZONE -u INDEX01_TICKTICK_PROJECT_ALIASES \
@@ -89,6 +90,7 @@ contains 'healthcheck' || die "Compose healthcheck subcommand is missing"
 contains 'stop_grace_period: 20s' || die "Compose graceful stop period is missing"
 contains 'INDEX01_DB_PATH: /var/lib/index-01-hook/data/index01.db' || die "Compose database path is incorrect"
 contains 'INDEX01_LISTEN_ADDR: :8080' || die "Compose listen address is incorrect"
+contains 'INDEX01_READINESS_TOKEN: synthetic-readiness-token-0123456789abcdef' || die "Compose readiness token is missing"
 contains 'profiles:' || die "Compose maintenance profile is missing"
 contains '- maintenance' || die "Compose maintenance profile is incorrect"
 contains 'network_mode: none' || die "Compose maintenance network isolation is missing"
@@ -115,7 +117,7 @@ maintenance_environment=$(printf '%s\n' "$maintenance_config" | awk '
 	die "maintenance environment contains more than INDEX01_DB_PATH"
 printf '%s\n' "$maintenance_environment" | grep -F 'INDEX01_DB_PATH: /var/lib/index-01-hook/data/index01.db' >/dev/null || \
 	die "maintenance database path is missing"
-for secret_name in INDEX01_WEBHOOK_TOKEN INDEX01_DEEPSEEK_TOKEN INDEX01_TICKTICK_TOKEN INDEX01_LISTEN_ADDR; do
+for secret_name in INDEX01_WEBHOOK_TOKEN INDEX01_READINESS_TOKEN INDEX01_DEEPSEEK_TOKEN INDEX01_TICKTICK_TOKEN INDEX01_LISTEN_ADDR; do
 	if printf '%s\n' "$maintenance_config" | grep -F "$secret_name" >/dev/null 2>&1; then
 		die "maintenance service contains $secret_name"
 	fi

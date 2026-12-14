@@ -13,6 +13,8 @@ set -eu
 [ "${INDEX01_EVAL_CORPUS:-}" = '' ]
 [ "${INDEX01_EVAL_CORPUS_MODE:-}" = replay ]
 [ "${INDEX01_EVAL_REPORT_DIR:-}" = dist/evaluation ]
+[ "${INDEX01_WEBHOOK_TOKEN+x}" = '' ]
+[ "${INDEX01_READINESS_TOKEN+x}" = '' ]
 [ "${INDEX01_DEEPSEEK_TOKEN+x}" = '' ]
 [ "${INDEX01_TICKTICK_TOKEN+x}" = '' ]
 [ "${INDEX01_TYPESAFE_TOKEN+x}" = '' ]
@@ -28,6 +30,7 @@ export PATH="$test_root/bin:$PATH" CHECK_LOG="$test_root/checks"
 export INDEX01_RUN_LIVE_DEEPSEEK_TEST=1 INDEX01_RUN_LIVE_EVALUATION=1
 export INDEX01_RUN_LIVE_CORPUS_EVALUATION=1 INDEX01_EVAL_CORPUS=private-synthetic-path
 export INDEX01_EVAL_CORPUS_MODE=live INDEX01_EVAL_REPORT_DIR=external-synthetic-reports
+export INDEX01_WEBHOOK_TOKEN=synthetic INDEX01_READINESS_TOKEN=synthetic
 export INDEX01_DEEPSEEK_TOKEN=synthetic INDEX01_TICKTICK_TOKEN=synthetic INDEX01_TYPESAFE_TOKEN=synthetic
 export INDEX01_TYPESAFE_SPIKE_APPROVED=true INDEX01_TYPESAFE_CALIBRATION_APPROVED=true
 "$script_dir/validate-offline.sh" >"$test_root/output" 2>&1

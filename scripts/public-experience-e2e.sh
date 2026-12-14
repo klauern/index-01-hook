@@ -131,6 +131,7 @@ export E2E_CADDY_PORT="$caddy_port"
 export E2E_FIXTURE_IMAGE="$fixture_image"
 export INDEX01_IMAGE="$app_image"
 export INDEX01_WEBHOOK_TOKEN=synthetic-webhook-e2e-token-0123456789abcdef
+export INDEX01_READINESS_TOKEN=synthetic-readiness-e2e-token-0123456789abcdef
 export INDEX01_DEEPSEEK_TOKEN=deepseek-e2e-token
 export INDEX01_TICKTICK_TOKEN=ticktick-e2e-token
 
@@ -257,7 +258,7 @@ base_url="https://public.e2e.test:$caddy_port"
 curl_request() {
     response_file=$1
     shift
-    curl --cacert "$cert_dir/ca.crt" \
+    curl --disable --cacert "$cert_dir/ca.crt" \
         --noproxy '*' \
         --resolve "public.e2e.test:$caddy_port:127.0.0.1" \
         --silent --show-error --max-time 10 --max-redirs 0 \
@@ -268,7 +269,7 @@ curl_request() {
 ready=0
 for _ in $(seq 1 60); do
     if status_code=$(curl_request "$diagnostics_dir/ready.json" \
-        --header "Authorization: Bearer $INDEX01_WEBHOOK_TOKEN" \
+        --header "Authorization: Bearer $INDEX01_READINESS_TOKEN" \
         --request GET "$base_url/readyz"); then
         case "$status_code" in
             200|503) ready=1; break ;;
@@ -298,6 +299,7 @@ PY
 }
 assert_webhook_auth_failure missing
 assert_webhook_auth_failure invalid --header 'Authorization: Bearer invalid-e2e-token'
+assert_webhook_auth_failure readiness --header "Authorization: Bearer $INDEX01_READINESS_TOKEN"
 
 webhook_body=$diagnostics_dir/webhook.json
 webhook_headers=$diagnostics_dir/webhook.headers
@@ -368,6 +370,7 @@ forbidden = {
     "E2E work task",
     "E2E task content",
     "synthetic-webhook-e2e-token-0123456789abcdef",
+    "synthetic-readiness-e2e-token-0123456789abcdef",
     "deepseek-e2e-token",
     "ticktick-e2e-token",
 }
@@ -417,6 +420,7 @@ forbidden = {
     "Synthetic private work project",
     "Synthetic private note project",
     "synthetic-webhook-e2e-token-0123456789abcdef",
+    "synthetic-readiness-e2e-token-0123456789abcdef",
     "deepseek-e2e-token",
     "ticktick-e2e-token",
     "E2E synthetic transcription",
@@ -499,16 +503,20 @@ except (OSError, ValueError):
 PY
 
 ready_code=$(curl_request "$diagnostics_dir/ready-auth.json" \
-    --header "Authorization: Bearer $INDEX01_WEBHOOK_TOKEN" \
+    --header "Authorization: Bearer $INDEX01_READINESS_TOKEN" \
     --request GET "$base_url/readyz" || true)
 [ "$ready_code" = 200 ] || die "authenticated readiness failed"
+wrong_code=$(curl_request "$diagnostics_dir/ready-webhook.json" \
+    --header "Authorization: Bearer $INDEX01_WEBHOOK_TOKEN" \
+    --request GET "$base_url/readyz" || true)
+[ "$wrong_code" = 401 ] || die "readiness accepted the webhook credential"
 missing_code=$(curl_request "$diagnostics_dir/ready-missing.json" \
     --request GET "$base_url/readyz" || true)
 [ "$missing_code" = 401 ] || die "missing readiness authentication was accepted"
 ready_query_code=$(curl_request "$diagnostics_dir/ready-query.json" \
-    --header "Authorization: Bearer $INDEX01_WEBHOOK_TOKEN" \
+    --header "Authorization: Bearer $INDEX01_READINESS_TOKEN" \
     --request GET "$base_url/readyz?drift=1" || true)
-[ "$ready_query_code" = 200 ] || die "readiness query behavior differs"
+[ "$ready_query_code" = 404 ] || die "readiness query was not rejected"
 webhook_query_code=$(curl_request "$diagnostics_dir/webhook-query.json" \
     --form-string recordedAt=1760000000600 \
     --form-string client=e2e-query-check \

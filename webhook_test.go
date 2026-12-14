@@ -21,6 +21,7 @@ import (
 )
 
 const testToken = "synthetic-webhook-token-0123456789abcdef"
+const testReadinessToken = "synthetic-readiness-token-0123456789abcdef"
 
 func pebbleTestEventRequest(t *testing.T) *http.Request {
 	t.Helper()
@@ -208,7 +209,7 @@ func newTestAppWithLogger(t *testing.T, maxBodyBytes int64, logger *slog.Logger)
 		t.Fatalf("OpenStore() error = %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	return store, NewHandler(store, testToken, maxBodyBytes, logger), dbPath
+	return store, NewHandler(store, testToken, testReadinessToken, maxBodyBytes, logger), dbPath
 }
 
 func assertWebhookRejectionLog(t *testing.T, logs *bytes.Buffer, reasonCode string, status int, sensitive ...string) {

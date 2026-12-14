@@ -110,7 +110,7 @@ func runWithEnvironment(logger *slog.Logger, getenv func(string) string) error {
 		return err
 	}
 	server := &http.Server{
-		Handler:           NewHandler(store, cfg.Token, cfg.MaxBodyBytes, logger),
+		Handler:           NewHandler(store, cfg.Token, cfg.ReadinessToken, cfg.MaxBodyBytes, logger),
 		MaxHeaderBytes:    maxWebhookHeaderBytes,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       2 * time.Minute,

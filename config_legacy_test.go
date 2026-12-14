@@ -5,6 +5,36 @@ import (
 	"testing"
 )
 
+func TestReadinessTokenValidationIsIndependentOfLegacyMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, token string
+		wantErr     bool
+	}{
+		{"unset", "", false},
+		{"valid", strings.Repeat("r", 32), false},
+		{"short", strings.Repeat("r", 31), true},
+		{"whitespace", strings.Repeat("r", 31) + " ", true},
+		{"same as webhook", strings.Repeat("w", 32), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := validConfigEnv()
+			env["INDEX01_ALLOW_LEGACY_WEBHOOK_TOKEN"] = "true"
+			env["INDEX01_WEBHOOK_TOKEN"] = strings.Repeat("w", 32)
+			env["INDEX01_READINESS_TOKEN"] = tc.token
+			cfg, err := LoadConfig(func(key string) string { return env[key] })
+			if err == nil && cfg.ReadinessToken != tc.token {
+				t.Fatal("readiness token not loaded")
+			}
+			if err != nil && tc.token != "" && strings.Contains(err.Error(), tc.token) {
+				t.Fatal("configuration error disclosed a credential")
+			}
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err=%v wantErr=%v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestLegacyWebhookTokenRequiresExplicitOptIn(t *testing.T) {
 	for _, test := range []struct {
 		name, setting, token string
