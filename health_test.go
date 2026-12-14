@@ -327,7 +327,7 @@ func TestReadyzRequiresBearerTokenAndReturnsSafeStatus(t *testing.T) {
 	}
 
 	request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
-	request.Header.Set("Authorization", "Bearer "+testToken)
+	request.Header.Set("Authorization", "Bearer "+testReadinessToken)
 	rr := send(t, handler, request)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rr.Code, rr.Body.String())
@@ -341,7 +341,7 @@ func TestReadyzRequiresBearerTokenAndReturnsSafeStatus(t *testing.T) {
 	}
 	for _, privateValue := range []string{
 		"private-worker-owner", "private-client", "private-trigger", "private-audio.m4a",
-		strings.Repeat("e", 64), testToken,
+		strings.Repeat("e", 64), testToken, testReadinessToken,
 	} {
 		if strings.Contains(rr.Body.String(), privateValue) {
 			t.Errorf("readiness status contains private value %q: %s", privateValue, rr.Body.String())
@@ -379,12 +379,62 @@ func TestReadyzRejectsInvalidAuthorizationWithoutLoggingValues(t *testing.T) {
 			if !strings.Contains(logs.String(), `"msg":"rejected readiness check"`) || !strings.Contains(logs.String(), `"reason_code":"`+test.wantReason+`"`) {
 				t.Errorf("readiness rejection log = %q", logs.String())
 			}
-			for _, value := range []string{test.sensitive, testToken, "first-secret"} {
+			for _, value := range []string{test.sensitive, testToken, testReadinessToken, "first-secret"} {
 				if value != "" && strings.Contains(logs.String(), value) {
 					t.Errorf("readiness rejection log contains sensitive value %q", value)
 				}
 			}
 		})
+	}
+}
+
+func TestReadinessTokenCannotSubmitWebhook(t *testing.T) {
+	var logs strings.Builder
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	store, handler, _ := newTestAppWithLogger(t, 1<<20, logger)
+	r := multipartRequest(t, "", []multipartPart{
+		{name: "recordedAt", value: "1760000004000"},
+		{name: "client", value: "ring"},
+	})
+	r.Header.Set("Authorization", "Bearer "+testReadinessToken)
+	response := send(t, handler, r)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("webhook status = %d, want 401", response.Code)
+	}
+	assertNoWebhookTestWrites(t, store)
+	for _, token := range []string{testToken, testReadinessToken} {
+		if strings.Contains(logs.String(), token) || strings.Contains(response.Body.String(), token) {
+			t.Fatal("rejected submission disclosed a credential")
+		}
+	}
+}
+
+func TestReadyzRejectsNonExactTargetsWithoutRedirect(t *testing.T) {
+	store, handler, _ := newTestApp(t, 1<<20)
+	for _, target := range []string{"/readyz?drift=1", "/readyz/", "//readyz", "/x/../readyz", "/%72eadyz", "/%2f/../readyz", "/readyz?", "/readyz%2f"} {
+		t.Run(target, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, target, nil)
+			r.Header.Set("Authorization", "Bearer "+testReadinessToken)
+			response := send(t, handler, r)
+			if response.Code != http.StatusNotFound || response.Header().Get("Location") != "" {
+				t.Fatalf("status=%d location=%q; want 404 without redirect", response.Code, response.Header().Get("Location"))
+			}
+		})
+	}
+	request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	request.Header.Set("Authorization", "Bearer "+testToken)
+	if response := send(t, handler, request); response.Code != http.StatusUnauthorized {
+		t.Fatalf("webhook token status=%d, want 401", response.Code)
+	}
+	head := httptest.NewRequest(http.MethodHead, "/readyz", nil)
+	if response := send(t, handler, head); response.Code != http.StatusNotFound {
+		t.Fatalf("HEAD status=%d, want 404", response.Code)
+	}
+	disabledHandler := NewHandler(store, testToken, "", 1<<20, slog.Default())
+	disabledRequest := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	disabledRequest.Header.Set("Authorization", "Bearer "+testReadinessToken)
+	if response := send(t, disabledHandler, disabledRequest); response.Code != http.StatusUnauthorized || strings.Contains(response.Body.String(), testReadinessToken) {
+		t.Fatalf("disabled readiness response=%d %q", response.Code, response.Body.String())
 	}
 }
 
@@ -402,10 +452,14 @@ func TestStatuszReturnsServiceUnavailableForDegradedStatus(t *testing.T) {
 		t.Fatalf("status = %+v, want worker_missing", status)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
-	request.Header.Set("Authorization", "Bearer "+testToken)
+	request.Header.Set("Authorization", "Bearer "+testReadinessToken)
 	rr = send(t, handler, request)
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("readiness status = %d, want 503; body=%s", rr.Code, rr.Body.String())
+	}
+	var ready OperationalStatus
+	if err := json.Unmarshal(rr.Body.Bytes(), &ready); err != nil || ready.Status != "degraded" || !hasReason(ready.Reasons, "worker_missing") {
+		t.Fatal("readiness response lacks the aggregate worker_missing reason")
 	}
 }
 

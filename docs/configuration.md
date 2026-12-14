@@ -7,7 +7,8 @@ Kubernetes set deployment-specific values outside the application settings.
 
 | Variable | Required | Default | Rule and use |
 | --- | --- | --- | --- |
-| `INDEX01_WEBHOOK_TOKEN` | Yes | None | At least 32 bytes, with no whitespace; use a cryptographically random Bearer token for `/webhook` and `/readyz`. |
+| `INDEX01_WEBHOOK_TOKEN` | Yes | None | At least 32 bytes, with no whitespace; use a cryptographically random Bearer token for `/webhook`. |
+| `INDEX01_READINESS_TOKEN` | No | Disabled | Separate random Bearer token for `GET /readyz` only. Use at least 32 bytes without whitespace. |
 | `INDEX01_DB_PATH` | No | `./index01.db` | SQLite path. Empty uses the default; whitespace-only is rejected. |
 | `INDEX01_LISTEN_ADDR` | No | `:8080` | Plain-HTTP listen address. Empty uses the default; whitespace-only is rejected. |
 | `INDEX01_DASHBOARD_LISTEN_ADDR` | No | `127.0.0.1:0` | Dashboard listen address. The address must be loopback. Whitespace-only is rejected. |
@@ -39,6 +40,22 @@ Generate the token with a cryptographically secure random source, such as 32 ran
 bytes encoded as hexadecimal or Base64URL. The loader rejects shorter or whitespace-containing
 tokens before the HTTP server starts. Synthetic values in tests are longer than this
 minimum and are not production credentials.
+
+### Readiness credential migration
+
+Before upgrading a monitored receiver, generate a separate random readiness token.
+Configure `INDEX01_READINESS_TOKEN` on the receiver and give only this token to the monitor.
+Do not grant the monitor access to the receiver's runtime Secret or webhook token.
+The receiver rejects equal tokens at startup. Legacy webhook compatibility does not
+lower the readiness minimum. An unset or empty readiness token disables external
+readiness checks with `401`. Webhook intake and private health checks remain available.
+
+Use a fixed HTTPS URL for the monitor. Disable redirects. Never log request headers.
+To rotate the token, replace it on the receiver, restart it and update the monitor.
+To revoke access, clear the readiness token and restart the receiver.
+Verify the previous token returns `401`. Do not change the sender configuration.
+
+### Provider settings
 
 `INDEX01_DEEPSEEK_MODEL` is a safe identifier passed to DeepSeek. It can use
 letters, digits, and `-_.:/`, with a maximum length of 256 bytes. The service

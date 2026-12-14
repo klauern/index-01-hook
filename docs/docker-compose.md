@@ -123,6 +123,8 @@ burst of 20 at the public proxy or an approved edge service. Stock Caddy has no 
 rate-limit module or place a rate-limiting edge before Caddy. Keep the application
 body limit at 64 MiB as a second control. Configure the webhook sender to use the
 public HTTPS URL and the same webhook token as `.env`.
+For external readiness checks, set a distinct `INDEX01_READINESS_TOKEN` in `.env`.
+Recreate the receiver after changing either token. See [credential migration](configuration.md#readiness-credential-migration).
 
 ## First provider-free webhook request
 

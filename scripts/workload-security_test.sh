@@ -68,7 +68,7 @@ if [ "$(grep -Ec '^            - name: INDEX01_' "$dashboard_container")" -ne 3 
   echo "FAIL: dashboard container must receive exactly three INDEX01 settings" >&2
   exit 1
 fi
-if grep -Eq 'envFrom:|secretRef:|INDEX01_(DEEPSEEK|TICKTICK|WEBHOOK)' "$dashboard_container"; then
+if grep -Eq 'envFrom:|secretRef:|INDEX01_(DEEPSEEK|TICKTICK|WEBHOOK|READINESS)' "$dashboard_container"; then
   echo "FAIL: dashboard container receives application or provider secrets" >&2
   exit 1
 fi
@@ -138,6 +138,7 @@ fi
 
 for required_key in \
   INDEX01_WEBHOOK_TOKEN \
+  INDEX01_READINESS_TOKEN \
   INDEX01_DEEPSEEK_TOKEN \
   INDEX01_TICKTICK_TOKEN \
   INDEX01_TICKTICK_DEFAULT_PROJECT_ID \

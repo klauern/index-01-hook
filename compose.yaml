@@ -17,6 +17,7 @@ services:
       - index-01-hook-data:/var/lib/index-01-hook
     environment:
       INDEX01_WEBHOOK_TOKEN: "${INDEX01_WEBHOOK_TOKEN:?INDEX01_WEBHOOK_TOKEN is required}"
+      INDEX01_READINESS_TOKEN: "${INDEX01_READINESS_TOKEN:-}"
       INDEX01_DB_PATH: /var/lib/index-01-hook/data/index01.db
       INDEX01_LISTEN_ADDR: ":8080"
       INDEX01_MAX_BODY_BYTES: "${INDEX01_MAX_BODY_BYTES:-67108864}"

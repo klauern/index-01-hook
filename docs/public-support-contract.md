@@ -125,14 +125,14 @@ service directly over public HTTP.
 Only these routes are public:
 
 - `POST /webhook`, protected by the webhook bearer token.
-- Authenticated `GET /readyz`, protected by the same webhook bearer token.
+- `GET /readyz`, protected by a separate readiness bearer token. Without it, the route returns `401`.
 
 Keep `/healthz` and `/statusz` private. Do not publish either route through a
 public ingress or reverse proxy.
 
 ## Security and privacy
 
-Operators must store webhook and provider credentials in a secret store or a
+Operators must store webhook, readiness and provider credentials in a secret store or a
 protected environment file. Operators must not commit credentials or include
 credentials in logs, images, backups, or support reports.
 

@@ -194,7 +194,7 @@ func newItemAcceptanceEnvironment(
 
 	environment := &itemAcceptanceEnvironment{store: store, dbPath: dbPath, clock: clock}
 	environment.logger = slog.New(slog.NewJSONHandler(&environment.logs, nil))
-	environment.handler = NewHandler(store, testToken, 1<<20, environment.logger)
+	environment.handler = NewHandler(store, testToken, testReadinessToken, 1<<20, environment.logger)
 	deepSeek, err := NewDeepSeekClient(itemAcceptanceDeepSeekToken, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		environment.deepSeekCalls++
 		if request.Method != http.MethodPost || request.URL.String() != deepSeekResponsesURL {
