@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,6 +60,59 @@ func TestEvidenceBackupRestorePreservesRetainedEvidenceAndExpiry(t *testing.T) {
 	var recordingCount int
 	if err := restored.db.QueryRow(`SELECT count(*) FROM recordings WHERE id = ?`, receipt.ID).Scan(&recordingCount); err != nil || recordingCount != 1 {
 		t.Fatalf("recording count after evidence expiry = %d, %v", recordingCount, err)
+	}
+}
+
+func TestOperatorEvidenceBackupRestoreStreamIntoFreshDatabase(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "source.db")
+	target := filepath.Join(t.TempDir(), "restored.db")
+	func() {
+		store, err := OpenStore(t.Context(), source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer checkTestClose(t, store)
+		if err := store.ConfigureEvaluationCapture(24 * time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		saveQueueRecording(t, store, "Move this task")
+		freezeQueueItems(t, store, "worker", []QueuedItem{{Kind: ItemKindTask, Title: "Task"}})
+		completeEvidenceDelivery(t, store)
+	}()
+
+	status := func(path string) evaluationExportStatus {
+		t.Helper()
+		var output bytes.Buffer
+		if err := execute(discardLogger(), []string{"evaluation-status"}, databaseEnvironment(path), &output); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(output.String(), "Move this task") || strings.Contains(output.String(), queueTestHash) {
+			t.Fatal("evaluation-status disclosed private evidence")
+		}
+		var counts evaluationExportStatus
+		decoder := json.NewDecoder(&output)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&counts); err != nil {
+			t.Fatal(err)
+		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			t.Fatal("unexpected data after evaluation-status response")
+		}
+		return counts
+	}
+	before := status(source)
+	if before.Recordings != 1 || before.OriginalInputs != 1 || before.FrozenExtractions != 1 || before.DeliveryItems != 1 {
+		t.Fatalf("unexpected source counts: %+v", before)
+	}
+	var stream bytes.Buffer
+	if err := execute(discardLogger(), []string{"backup", "-"}, databaseEnvironment(source), &stream); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeWithInput(discardLogger(), []string{"restore", "-"}, databaseEnvironment(target), &stream, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if after := status(target); after != before {
+		t.Fatalf("restored counts = %+v, want %+v", after, before)
 	}
 }
 
