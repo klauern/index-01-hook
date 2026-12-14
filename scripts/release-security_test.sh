@@ -26,6 +26,21 @@ expect_reject() {
 }
 
 digest=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+digest_check=$(grep -F '[[ "$IMAGE_DIGEST" =~ ' "$project_dir/.github/workflows/release.yml" | head -n 1)
+digest_regex=${digest_check#* =~ }
+digest_regex=${digest_regex%% ]] *}
+check_image_digest() {
+  bash -c '[[ $1 =~ $2 ]]' bash "$1" "$digest_regex"
+}
+check_image_digest "sha256:$digest" || fail "rejected a valid image digest"
+invalid_digest="sha256:$digest
+"
+for invalid_digest in "sha256:${digest%?}" "sha256:${digest}0" "sha256:${digest%?}G" "$invalid_digest"; do
+  if check_image_digest "$invalid_digest"; then
+    fail "accepted an invalid image digest"
+  fi
+done
+
 builder=registry.example/golang/build@sha256:$digest
 runtime=ghcr.io/example-owner/index-01-hook@sha256:$digest
 

@@ -323,9 +323,10 @@ jobs:
         id: image-identity
         env:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        shell: bash
         run: |
           set -eu
-          printf '%s\n' "$IMAGE_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$' || {
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || {
             echo 'Buildx did not return a SHA-256 digest' >&2
             exit 1
           }
