@@ -174,7 +174,7 @@ func executeWithInput(logger *slog.Logger, args []string, getenv func(string) st
 
 // runHealthcheck verifies the private HTTP health endpoint without exposing
 // response content. transport is injectable for synthetic tests.
-func runHealthcheck(ctx context.Context, transport http.RoundTripper, output io.Writer) error {
+func runHealthcheck(ctx context.Context, transport http.RoundTripper, output io.Writer) (resultErr error) {
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
@@ -193,7 +193,11 @@ func runHealthcheck(ctx context.Context, transport http.RoundTripper, output io.
 	if err != nil {
 		return fmt.Errorf("healthcheck request failed")
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil && resultErr == nil {
+			resultErr = fmt.Errorf("close healthcheck response: %w", err)
+		}
+	}()
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("healthcheck returned status %d", response.StatusCode)
 	}

@@ -15,7 +15,7 @@ import (
 
 // TestApplicationDateAdapterCompatibility preserves date aliases and provider diagnostics.
 func TestApplicationDateAdapterCompatibility(t *testing.T) {
-	var parts TypeSafeDateParts = application.DateParts{Mode: "relative", DayAnchor: "tomorrow", WeekOffset: 1, Confidence: map[string]float64{"mode": 0.9}}
+	var parts = TypeSafeDateParts{Mode: "relative", DayAnchor: "tomorrow", WeekOffset: 1, Confidence: map[string]float64{"mode": 0.9}}
 	encoded, err := json.Marshal(parts)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,12 @@ func TestApplicationDueFrozenAcrossRetryAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = store.Close() })
+	storeClosed := false
+	t.Cleanup(func() {
+		if !storeClosed {
+			checkTestClose(t, store)
+		}
+	})
 	receipt := saveQueueRecording(t, store, "Synthetic tomorrow deadline")
 	requests := 0
 	client := newDeepSeekFixture(t, clock.Time(), func(*http.Request) (*http.Response, error) {
@@ -80,12 +85,13 @@ func TestApplicationDueFrozenAcrossRetryAndReopen(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
+	storeClosed = true
 	clock.Advance(72 * time.Hour)
 	reopened, err := openStore(context.Background(), path, clock.Time)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	t.Cleanup(func() { checkTestClose(t, reopened) })
 	restarted := newTestWorkerWithTimeZone(t, reopened, client, delivery, deepSeekTestTimeZone)
 	runWorkerOnce(t, restarted)
 	if requests != 1 || len(delivery.taskInputs) != 2 {

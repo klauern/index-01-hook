@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -343,7 +344,7 @@ func scoreFeedbackRoutes(targets []evalcorpus.Target, routes []feedbackRoute) []
 	return diagnostics
 }
 
-func writeFeedbackReport(directory string, report feedbackReport) error {
+func writeFeedbackReport(directory string, report feedbackReport) (resultErr error) {
 	if report.Mode != "audit" && report.Mode != "replay" && report.Mode != "live" {
 		return fmt.Errorf("invalid feedback report mode")
 	}
@@ -359,7 +360,13 @@ func writeFeedbackReport(directory string, report feedbackReport) error {
 		return err
 	}
 	name := file.Name()
-	defer os.Remove(name)
+	defer func() {
+		if resultErr != nil {
+			if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+				resultErr = errors.Join(resultErr, err)
+			}
+		}
+	}()
 	if err = file.Chmod(0o600); err == nil {
 		_, err = file.Write(append(data, '\n'))
 	}
@@ -441,14 +448,24 @@ func TestEvaluationFeedbackCorpusSafety(t *testing.T) {
 			t.Fatal(err)
 		}
 		stdout, stderr := os.Stdout, os.Stderr
-		os.Stdout, os.Stderr = writer, writer
-		defer func() { os.Stdout, os.Stderr = stdout, stderr; reader.Close(); writer.Close() }()
-		output := make(chan []byte, 1)
-		go func() { data, _ := io.ReadAll(reader); output <- data }()
-		_, runErr := runFeedbackCorpus(corpus, data, "replay", nil)
-		os.Stdout, os.Stderr = stdout, stderr
-		writer.Close()
-		if runErr != nil || strings.Contains(string(<-output), "PRIVATE_TRANSCRIPT_SENTINEL") {
+		defer checkTestClose(t, reader)
+		var output strings.Builder
+		readDone := make(chan error, 1)
+		go func() {
+			_, err := io.Copy(&output, reader)
+			readDone <- err
+		}()
+		var runErr error
+		func() {
+			defer checkTestClose(t, writer)
+			defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+			os.Stdout, os.Stderr = writer, writer
+			_, runErr = runFeedbackCorpus(corpus, data, "replay", nil)
+		}()
+		if err := <-readDone; err != nil {
+			t.Fatal(err)
+		}
+		if runErr != nil || strings.Contains(output.String(), "PRIVATE_TRANSCRIPT_SENTINEL") {
 			t.Fatal("private transcript was exposed or fixture failed")
 		}
 	})

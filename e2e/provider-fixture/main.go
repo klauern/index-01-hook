@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -86,8 +87,10 @@ func main() {
 	if err != nil {
 		return
 	}
-	defer listener.Close()
 	if err := os.WriteFile(readyPath, []byte("ready\n"), 0o600); err != nil {
+		if closeErr := listener.Close(); closeErr != nil {
+			log.Printf("close listener after ready-file failure: %v", closeErr)
+		}
 		return
 	}
 
@@ -98,6 +101,7 @@ func main() {
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       30 * time.Second,
 	}
+	// Serve takes ownership of the listener and closes it on return.
 	if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return
 	}
@@ -383,9 +387,9 @@ func (s *fixtureServer) writeEvent(event string) bool {
 	if err != nil {
 		return false
 	}
-	defer file.Close()
-	_, err = fmt.Fprintln(file, event)
-	return err == nil
+	_, writeErr := fmt.Fprintln(file, event)
+	closeErr := file.Close()
+	return writeErr == nil && closeErr == nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

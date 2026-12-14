@@ -146,12 +146,13 @@ func (s *Store) SaveShadowVerifications(ctx context.Context, recordingID int64, 
 			FROM delivery_tasks WHERE recording_id = ? AND task_index = ?`, recordingID, result.ItemIndex).Scan(&deliveryState, &deliveryClassification); err != nil {
 			return fmt.Errorf("read shadow delivery outcome: %w", err)
 		}
-		if deliveryState == "completed" {
+		switch deliveryState {
+		case "completed":
 			outcome = deliveryClassification.String
 			if outcome == "" {
 				outcome = "completed"
 			}
-		} else if deliveryState == "review" {
+		case "review":
 			outcome = deliveryClassification.String
 			if outcome == "" {
 				outcome = "review"
@@ -208,8 +209,15 @@ func (s *Store) captureEvaluationDelivery(ctx context.Context, tx *sql.Tx, taskI
 	return nil
 }
 
+// closeEvaluationRows closes rows and reports a close error only when no earlier error exists.
+func closeEvaluationRows(rows *sql.Rows, resultErr *error, operation string) {
+	if err := rows.Close(); err != nil && *resultErr == nil {
+		*resultErr = fmt.Errorf("close %s: %w", operation, err)
+	}
+}
+
 // ListEvaluationEvidence returns private, unexpired evidence in a consistent snapshot.
-func (s *Store) ListEvaluationEvidence(ctx context.Context) ([]EvaluationEvidence, error) {
+func (s *Store) ListEvaluationEvidence(ctx context.Context) (result []EvaluationEvidence, resultErr error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("begin evaluation export: %w", err)
@@ -222,7 +230,7 @@ func (s *Store) ListEvaluationEvidence(ctx context.Context) ([]EvaluationEvidenc
 	if err != nil {
 		return nil, fmt.Errorf("read evaluation evidence: %w", err)
 	}
-	defer rows.Close()
+	defer closeEvaluationRows(rows, &resultErr, "evaluation evidence rows")
 	evidence := []EvaluationEvidence{}
 	positions := map[string]int{}
 	shadowByItem := map[string]*ShadowVerification{}
@@ -255,18 +263,17 @@ func (s *Store) ListEvaluationEvidence(ctx context.Context) ([]EvaluationEvidenc
 	if err != nil {
 		return nil, fmt.Errorf("read shadow verifications: %w", err)
 	}
+	defer closeEvaluationRows(shadowRows, &resultErr, "shadow verifications")
 	for shadowRows.Next() {
 		var fingerprint, decision, model, promptVersion, outcome, detail, errorKind string
 		var evidenceJSON, scoresJSON sql.NullString
 		var itemIndex int
 		var latencyMilliseconds, inputTokens sql.NullInt64
 		if err := shadowRows.Scan(&fingerprint, &itemIndex, &evidenceJSON, &scoresJSON, &decision, &model, &promptVersion, &outcome, &detail, &errorKind, &latencyMilliseconds, &inputTokens); err != nil {
-			shadowRows.Close()
 			return nil, fmt.Errorf("scan shadow verification: %w", err)
 		}
 		position, ok := positions[fingerprint]
 		if !ok {
-			shadowRows.Close()
 			return nil, fmt.Errorf("shadow verification has no evidence")
 		}
 		shadow := ShadowVerification{ItemIndex: itemIndex, Decision: decision, Model: model, PromptVersion: promptVersion, Outcome: outcome, Error: detail, ErrorKind: TypeSafeErrorKind(errorKind)}
@@ -279,13 +286,11 @@ func (s *Store) ListEvaluationEvidence(ctx context.Context) ([]EvaluationEvidenc
 		if evidenceJSON.Valid && evidenceJSON.String != "" {
 			shadow.Evidence = &TypeSafeVerificationEvidence{}
 			if err := json.Unmarshal([]byte(evidenceJSON.String), shadow.Evidence); err != nil {
-				shadowRows.Close()
 				return nil, fmt.Errorf("decode shadow verification: %w", err)
 			}
 		}
 		if scoresJSON.Valid && scoresJSON.String != "" {
 			if err := json.Unmarshal([]byte(scoresJSON.String), &shadow.Scores); err != nil {
-				shadowRows.Close()
 				return nil, fmt.Errorf("decode shadow verification scores: %w", err)
 			}
 		}
@@ -294,7 +299,6 @@ func (s *Store) ListEvaluationEvidence(ctx context.Context) ([]EvaluationEvidenc
 		shadowByItem[fingerprint+":"+fmt.Sprint(itemIndex)] = &shadowCopy
 	}
 	if err := shadowRows.Err(); err != nil {
-		shadowRows.Close()
 		return nil, fmt.Errorf("read shadow verifications: %w", err)
 	}
 	if err := shadowRows.Close(); err != nil {
@@ -308,7 +312,7 @@ func (s *Store) ListEvaluationEvidence(ctx context.Context) ([]EvaluationEvidenc
 	if err != nil {
 		return nil, fmt.Errorf("read evaluation deliveries: %w", err)
 	}
-	defer deliveries.Close()
+	defer closeEvaluationRows(deliveries, &resultErr, "evaluation delivery rows")
 	for deliveries.Next() {
 		var fingerprint string
 		var delivery EvaluationDelivery
@@ -466,7 +470,7 @@ func evaluationModifiedTime(value string) (time.Time, bool) {
 }
 
 // ListEvaluationCollectionTargets reads only delivery metadata for remote collection.
-func (s *Store) ListEvaluationCollectionTargets(ctx context.Context) ([]EvaluationEvidence, error) {
+func (s *Store) ListEvaluationCollectionTargets(ctx context.Context) (result []EvaluationEvidence, resultErr error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT e.recording_fingerprint, d.item_index, d.task_id, d.project_id, d.item_kind,
 		o.observation_json FROM evaluation_evidence e
 		JOIN evaluation_deliveries d ON d.recording_fingerprint = e.recording_fingerprint
@@ -475,7 +479,7 @@ func (s *Store) ListEvaluationCollectionTargets(ctx context.Context) ([]Evaluati
 	if err != nil {
 		return nil, fmt.Errorf("read evaluation collection targets: %w", err)
 	}
-	defer rows.Close()
+	defer closeEvaluationRows(rows, &resultErr, "evaluation collection target rows")
 	entries := []EvaluationEvidence{}
 	for rows.Next() {
 		var fingerprint string

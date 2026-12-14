@@ -95,7 +95,7 @@ func collectEvaluationObservations(ctx context.Context, store *Store, client *Ti
 				return 0, errors.New("evaluation task has no project ID")
 			}
 			// Inbox may use an account-specific ID in task responses.
-			if task.ProjectID != project && !(project == "inbox" && strings.HasPrefix(task.ProjectID, "inbox")) {
+			if task.ProjectID != project && (project != "inbox" || !strings.HasPrefix(task.ProjectID, "inbox")) {
 				return 0, errors.New("evaluation task project conflicts with project response")
 			}
 			found[task.ID] = append(found[task.ID], task)

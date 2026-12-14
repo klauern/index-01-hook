@@ -197,7 +197,7 @@ func withFabricatedCandidates(candidates []candidate) []candidate {
 	return candidates
 }
 
-func evaluate(token, model string, item candidate) (answerEnvelope, error) {
+func evaluate(token, model string, item candidate) (out answerEnvelope, retErr error) {
 	payload := map[string]any{"state": map[string]any{"transcript": item.Transcript, "candidate": item.Item}, "model": model, "questions": map[string]any{"supported": map[string]any{"type": "noul", "instructions": "Does the transcription support every candidate field without invented details?", "criteria": map[string]string{"true": "Supported", "false": "Invented or unsupported"}}}}
 	body, _ := json.Marshal(payload)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -212,7 +212,11 @@ func evaluate(token, model string, item candidate) (answerEnvelope, error) {
 	if err != nil {
 		return answerEnvelope{}, err
 	}
-	defer res.Body.Close()
+	defer func() {
+		if closeErr := res.Body.Close(); retErr == nil && closeErr != nil {
+			retErr = fmt.Errorf("close provider response: %w", closeErr)
+		}
+	}()
 	if res.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1024))
 		return answerEnvelope{}, fmt.Errorf("TypeSafe returned HTTP %d", res.StatusCode)

@@ -15,7 +15,7 @@ import (
 func TestApplicationValueCompatibility(t *testing.T) {
 	due := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
 	item := QueuedItem{Kind: ItemKindTask, Title: "Pay invoice", Content: "Details", Due: &due, Priority: 3, Tags: []string{"finance"}, ProjectAlias: "work"}
-	var imported application.Item = item
+	imported := application.Item(item)
 	if reflect.TypeOf(item) != reflect.TypeOf(imported) {
 		t.Fatal("root model diverged from application value")
 	}

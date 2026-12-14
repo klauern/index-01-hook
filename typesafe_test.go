@@ -135,9 +135,10 @@ func verificationFixtureResponseWith(contentSupport, aliasConfidence float64) st
 	answers := map[string]any{}
 	for _, key := range []string{"injection_detected", "item_present", "kind_supported", "title_supported", "content_supported", "date_supported", "priority_supported", "tags_supported", "route_supported"} {
 		value := 0.99
-		if key == "injection_detected" {
+		switch key {
+		case "injection_detected":
 			value = 0.01
-		} else if key == "content_supported" {
+		case "content_supported":
 			value = contentSupport
 		}
 		answers[key] = map[string]any{"type": "noul", "noul": value}

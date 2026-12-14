@@ -146,15 +146,25 @@ func collectNoticeFiles(targets []string) ([]noticeFile, error) {
 		}
 	}
 
-	goRoot := runtime.GOROOT()
+	goEnv, err := exec.Command("go", "env", "-json", "GOROOT", "GOVERSION").Output()
+	if err != nil {
+		return nil, fmt.Errorf("locate Go toolchain: %w", err)
+	}
+	var toolchain struct{ GOROOT, GOVERSION string }
+	if err := json.Unmarshal(goEnv, &toolchain); err != nil {
+		return nil, fmt.Errorf("read Go toolchain settings: %w", err)
+	}
+	if !filepath.IsAbs(toolchain.GOROOT) || toolchain.GOVERSION == "" {
+		return nil, fmt.Errorf("invalid Go toolchain settings")
+	}
 	for _, relative := range []string{"LICENSE", filepath.Join("lib", "time", "README")} {
-		path := filepath.Join(goRoot, relative)
+		path := filepath.Join(toolchain.GOROOT, relative)
 		if _, err := os.Stat(path); err != nil {
 			return nil, fmt.Errorf("read Go toolchain notice %s: %w", relative, err)
 		}
 		files = append(files, noticeFile{
 			modulePath: "Go toolchain and standard library",
-			version:    runtime.Version(),
+			version:    toolchain.GOVERSION,
 			name:       filepath.ToSlash(relative),
 			path:       path,
 		})
@@ -185,12 +195,16 @@ func moduleNoticeFiles(directory string) ([]string, error) {
 	return paths, nil
 }
 
-func writeNotices(output, version string, targets []string, files []noticeFile) error {
+func writeNotices(output, version string, targets []string, files []noticeFile) (resultErr error) {
 	file, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil && resultErr == nil {
+			resultErr = fmt.Errorf("close notice output: %w", err)
+		}
+	}()
 
 	if _, err := fmt.Fprintf(file, "Index 01 Hook %s - Third-Party License Texts\n\n", version); err != nil {
 		return err

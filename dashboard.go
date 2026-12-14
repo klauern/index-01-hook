@@ -106,7 +106,7 @@ func runDashboard(logger *slog.Logger, getenv func(string) string) error {
 	return runDashboardWithContext(ctx, logger, getenv, openDashboardBrowser)
 }
 
-func runDashboardWithContext(ctx context.Context, logger *slog.Logger, getenv func(string) string, open func(string) error) error {
+func runDashboardWithContext(ctx context.Context, logger *slog.Logger, getenv func(string) string, open func(string) error) (resultErr error) {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -118,12 +118,19 @@ func runDashboardWithContext(ctx context.Context, logger *slog.Logger, getenv fu
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			if resultErr == nil {
+				resultErr = fmt.Errorf("close dashboard database: %w", err)
+			} else {
+				logger.Warn("close dashboard database", "error", err)
+			}
+		}
+	}()
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen for dashboard: %w", err)
 	}
-	defer listener.Close()
 	handler := newDashboardHandler(db, logger)
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
 	address := listener.Addr().String()
@@ -581,7 +588,7 @@ func (h *dashboardHandler) readStatus(ctx context.Context) (dashboardStatus, err
 	return status, nil
 }
 
-func (h *dashboardHandler) readRecordings(ctx context.Context, values url.Values) (dashboardRecordingsPage, error) {
+func (h *dashboardHandler) readRecordings(ctx context.Context, values url.Values) (result dashboardRecordingsPage, resultErr error) {
 	page := boundedInt(values.Get("page"), 1, 1, 1000000)
 	size := boundedInt(values.Get("page_size"), 25, 1, 100)
 	client, trigger := boundedFilter(values.Get("client")), boundedFilter(values.Get("trigger"))
@@ -618,8 +625,12 @@ func (h *dashboardHandler) readRecordings(ctx context.Context, values url.Values
 	if err != nil {
 		return dashboardRecordingsPage{}, err
 	}
-	defer rows.Close()
-	result := dashboardRecordingsPage{Rows: make([]dashboardRecording, 0, size), Page: page, PageSize: size, Total: total, Client: client, Trigger: trigger, State: state}
+	defer func() {
+		if err := rows.Close(); err != nil && resultErr == nil {
+			resultErr = fmt.Errorf("close dashboard recordings: %w", err)
+		}
+	}()
+	result = dashboardRecordingsPage{Rows: make([]dashboardRecording, 0, size), Page: page, PageSize: size, Total: total, Client: client, Trigger: trigger, State: state}
 	for rows.Next() {
 		var row dashboardRecording
 		var millis int64
@@ -644,8 +655,7 @@ func (h *dashboardHandler) readRecordings(ctx context.Context, values url.Values
 	return result, nil
 }
 
-func (h *dashboardHandler) readRecording(ctx context.Context, id int64) (dashboardDetail, error) {
-	var detail dashboardDetail
+func (h *dashboardHandler) readRecording(ctx context.Context, id int64) (detail dashboardDetail, resultErr error) {
 	var millis int64
 	var transcriptionCharacters int64
 	var transcriptionQueued bool
@@ -670,7 +680,11 @@ func (h *dashboardHandler) readRecording(ctx context.Context, id int64) (dashboa
 	if err != nil {
 		return detail, err
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil && resultErr == nil {
+			resultErr = fmt.Errorf("close dashboard deliveries: %w", err)
+		}
+	}()
 	detail.Deliveries = make([]dashboardDelivery, 0, detail.DeliveryCount)
 	for rows.Next() {
 		var delivery dashboardDelivery

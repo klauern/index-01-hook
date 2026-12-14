@@ -85,7 +85,7 @@ func TestDashboardReadOnlyAndRedactedHTML(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { checkTestClose(t, db) })
 	if _, err := db.Exec(`UPDATE recordings SET client = 'mutated' WHERE id = 1`); err == nil {
 		t.Fatal("dashboard database accepted a write")
 	}
@@ -205,7 +205,7 @@ func TestDashboardJevShadowMetricsAreAggregateAndPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { checkTestClose(t, db) })
 	handler := newDashboardHandler(db, nil)
 	status, err := handler.(*dashboardHandler).readStatus(context.Background())
 	if err != nil {
@@ -278,7 +278,7 @@ func TestRunDashboardServesAndStops(t *testing.T) {
 	opener := func(address string) error {
 		response, err := (&http.Client{Timeout: 2 * time.Second}).Get(address)
 		if err == nil {
-			defer response.Body.Close()
+			defer checkTestClose(t, response.Body)
 			if response.StatusCode != http.StatusOK {
 				err = fmt.Errorf("dashboard status = %d", response.StatusCode)
 			}
@@ -311,12 +311,12 @@ func TestDashboardAllowsGetHeadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = store.Close()
+	checkTestClose(t, store)
 	db, err := openDashboardDatabase(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { checkTestClose(t, db) })
 	handler := newDashboardHandler(db, nil)
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		rw := httptest.NewRecorder()

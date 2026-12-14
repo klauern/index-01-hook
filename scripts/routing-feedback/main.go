@@ -495,7 +495,9 @@ func run(args []string, stdout io.Writer) error {
 	for _, f := range result.Findings {
 		counts[f.Status]++
 	}
-	fmt.Fprintf(stdout, "Observations: %d; move events retained: %d; new move events: %d; review: %d; not observed: %d; collection failures: %d\n", len(result.Observations), len(result.Events), len(result.Events)-len(previous.Events), counts["requires_review"], counts["not_observed"], len(result.Failures))
+	if _, err := fmt.Fprintf(stdout, "Observations: %d; move events retained: %d; new move events: %d; review: %d; not observed: %d; collection failures: %d\n", len(result.Observations), len(result.Events), len(result.Events)-len(previous.Events), counts["requires_review"], counts["not_observed"], len(result.Failures)); err != nil {
+		return errors.New("cannot write summary")
+	}
 	return nil
 }
 

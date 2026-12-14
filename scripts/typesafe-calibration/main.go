@@ -88,19 +88,23 @@ func newClient(token, model, url string, hc *http.Client) *client {
 }
 
 // evaluate sends one bounded request and validates every returned answer.
-func (c *client) evaluate(ctx context.Context, state any, qs map[string]question) (response, int, error) {
+func (c *client) evaluate(ctx context.Context, state any, qs map[string]question) (out response, latency int, retErr error) {
 	req, err := c.request(ctx, state, qs)
 	if err != nil {
 		return response{}, 0, err
 	}
 	started := time.Now()
 	res, err := c.httpClient.Do(req)
-	latency := int(time.Since(started).Milliseconds())
+	latency = int(time.Since(started).Milliseconds())
 	if err != nil {
 		return response{}, latency, &providerError{Kind: "retryable", Detail: "request failed"}
 	}
-	defer res.Body.Close()
-	out, err := decodeResponse(res)
+	defer func() {
+		if closeErr := res.Body.Close(); retErr == nil && closeErr != nil {
+			retErr = fmt.Errorf("close provider response: %w", closeErr)
+		}
+	}()
+	out, err = decodeResponse(res)
 	if err != nil {
 		return response{}, latency, err
 	}
@@ -770,7 +774,7 @@ func grid(rows []caseRecord, cases map[string]verificationcorpus.Case, d string)
 	return out
 }
 
-func atomicWrite(path string, v any) error {
+func atomicWrite(path string, v any) (retErr error) {
 	b, e := json.MarshalIndent(v, "", "  ")
 	if e != nil {
 		return e
@@ -783,7 +787,13 @@ func atomicWrite(path string, v any) error {
 		return e
 	}
 	name := f.Name()
-	defer os.Remove(name)
+	defer func() {
+		if name != "" {
+			if removeErr := os.Remove(name); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				retErr = errors.Join(retErr, fmt.Errorf("remove temporary file: %w", removeErr))
+			}
+		}
+	}()
 	if _, e = f.Write(b); e == nil {
 		e = f.Sync()
 	}
@@ -793,7 +803,11 @@ func atomicWrite(path string, v any) error {
 	if e != nil {
 		return e
 	}
-	return os.Rename(name, path)
+	if e = os.Rename(name, path); e != nil {
+		return e
+	}
+	name = ""
+	return nil
 }
 
 func loadRealCases(path string) ([]realInputCase, error) {
@@ -852,9 +866,10 @@ func (group realGroup) measurementRecord(r realCaseRecord) caseRecord {
 	design := group.design
 	label := r.WeakLabel
 	expected := verificationcorpus.ExpectedReject
-	if label == "supported" {
+	switch label {
+	case "supported":
 		expected = verificationcorpus.ExpectedAccept
-	} else if label == "unknown" {
+	case "unknown":
 		expected = verificationcorpus.ExpectedReview
 	}
 	return caseRecord{Design: design, CaseID: r.CaseID, Label: label, ExpectedDecision: expected, Score: r.Score, Decision: (decisionPolicy{design, .9, .2}).decisionFor(caseRecord{Signals: r.Signals, Score: r.Score}), Signals: r.Signals, LatencyMS: r.LatencyMS, InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, Error: r.Error}

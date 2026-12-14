@@ -32,12 +32,6 @@ func validateProvidersWithTypeSafe(ctx context.Context, cfg Config, transport ht
 	return deepSeek, typeSafe, tickTick, router, nil
 }
 
-// validateProviders checks configuration and reads routing metadata before database access.
-func validateProviders(ctx context.Context, cfg Config, transport http.RoundTripper) (*DeepSeekClient, *TickTickClient, *TickTickRouter, error) {
-	deepSeek, _, tickTick, router, err := validateProvidersWithTypeSafe(ctx, cfg, transport)
-	return deepSeek, tickTick, router, err
-}
-
 func runValidateConfig(ctx context.Context, getenv func(string) string, transport http.RoundTripper, output io.Writer) error {
 	cfg, err := LoadConfig(getenv)
 	if err != nil {

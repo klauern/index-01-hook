@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sort"
 	"strings"
 )
@@ -249,11 +248,4 @@ func classifyTypeSafeError(err error) TypeSafeErrorKind {
 		return typed.Kind
 	}
 	return TypeSafeErrorMalformed
-}
-
-func typeSafeVerificationError(err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("typesafe verification: %w", err)
 }
