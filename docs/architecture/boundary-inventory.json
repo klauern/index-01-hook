@@ -65,6 +65,7 @@
       "internal/evalcorpus/corpus.go",
       "internal/evalcorpus/coverage.go",
       "internal/evalcorpus/import.go",
+      "internal/evalcorpus/review.go",
       "internal/verificationcorpus/corpus.go",
       "internal/verificationcorpus/types.go",
       "scripts/backup-export.sh",
@@ -83,6 +84,12 @@
       "scripts/compose-restore.sh",
       "scripts/compose-volume_test.sh",
       "scripts/eval-corpus/main.go",
+      "scripts/eval-review/compare.go",
+      "scripts/eval-review/gate.go",
+      "scripts/eval-review/inbox.go",
+      "scripts/eval-review/main.go",
+      "scripts/eval-review/proposals.go",
+      "scripts/eval-review/session.go",
       "scripts/kubernetes-maintenance-lock.sh",
       "scripts/kubernetes-maintenance-lock_test.sh",
       "scripts/public-experience-e2e.sh",
@@ -145,6 +152,11 @@
       "file": "operator.go",
       "function": "executeWithInput",
       "owner": "inbound_interface"
+    },
+    "scripts/eval-review/main.go#main": {
+      "file": "scripts/eval-review/main.go",
+      "function": "main",
+      "owner": "tooling"
     },
     "scripts/eval-corpus/main.go#main": {
       "file": "scripts/eval-corpus/main.go",

@@ -94,6 +94,7 @@ task eval-corpus-replay CORPUS=/private/corpus.json REPORT_DIR=/private/replay
 ```
 
 Use the actual private paths on your machine. Each recording carries its original clock and routing configuration.
+For private decisions and repeated exports, use the [offline review workflow](evaluation-review.md).
 Unchanged task destinations remain unlabeled. A verified move supplies an inferred expected route under the owner's default policy.
 Review exceptional moves and approve unchanged examples before using them as reference cases.
 Each export starts from captured observations. Keep reviewed labels in the curated corpus or previous feedback ledger when importing later exports.

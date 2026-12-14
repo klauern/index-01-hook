@@ -1,8 +1,10 @@
 # Routing feedback from list moves
 
-The owner treats manual list moves as corrections to the original routing by default.
-For each unambiguous detected move, use the destination project as the preferred route without requiring routine manual review.
-Record this as an inference from the owner policy. Keep an override for ownership changes, temporary reorganization, and other exceptions.
+An unambiguous change of project ID for the same identified task is evidence of a list move. Under the existing owner policy, treat that move as an inferred routing correction and use the destination project as the preferred route. This is a verified move observation, not individual owner approval or proof of who moved the task.
+
+Other activity does not establish a routing correction or approval. A title or content edit, an unchanged poll, a missing task, or inactivity does not prove that the route is correct or wrong. Do not infer approval from inactivity or rejection from disappearance. Keep the observed evidence separate from the expected route.
+
+Ownership changes, temporary reorganization, and other stated exceptions can make a move unsuitable as a routing label. Record an explicit event annotation and reason, and exclude rejected events from evaluation. Do not infer a temporary exception from the move alone. Require owner approval before expanding the capture or inference rules.
 
 ## Identity and evidence
 
@@ -18,7 +20,8 @@ Keep these values separate:
 - The expected project inferred from the owner policy or set by an explicit override.
 
 A current destination cannot establish the original destination.
-A project change does not establish who moved the task. The owner policy supplies the default interpretation of the move.
+A project change does not establish who moved the task. The owner policy supplies the default interpretation of the move, not individual approval.
+A stable task ID and exact Index 01 delivery marker are both required to link observations. Duplicate or conflicting identity evidence requires review; do not match by title.
 A moved item provides evidence about that item. It does not establish a routing rule for unrelated items.
 
 ## Compare private snapshots
@@ -66,7 +69,7 @@ To obtain another snapshot, repeat the read-only TickTick collection and retain 
 | Task absent from the current snapshot | Mark it not observed. Do not infer deletion or completion. |
 | Failed collection or incomplete evidence | Keep the uncertainty visible. Do not invent a destination. |
 | Duplicate task IDs or conflicting markers | Require review. Do not choose a match by title. |
-| Changed title or content with stable identity | Preserve the observed edits as context for review. |
+| Changed title or content with stable identity | Preserve the observed edits as context. Do not infer a routing correction or approval from the edits. |
 | Unknown original destination | Leave the original destination unknown. |
 | Newer poll contains an older item modification timestamp | Require review and preserve the trusted observation. |
 
@@ -91,7 +94,7 @@ For an accepted correction, annotate the move event like this:
 }
 ```
 
-For an ownership change or temporary reorganization, mark the event rejected for routing evaluation and record the reason.
+For an owner-confirmed ownership change or temporary reorganization, mark the event rejected for routing evaluation and record the reason. The move alone does not establish this exception.
 If the item moves again, the new event receives the new destination as its preferred route. Earlier annotations remain intact.
 When building a corpus, select the latest applicable preference for each item and exclude rejected events.
 These annotations support review. The command does not automatically train a model or promote annotations into production behavior.
