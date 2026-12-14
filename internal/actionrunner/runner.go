@@ -24,7 +24,7 @@ type Request struct {
 	DependsOn []string        `json:"depends_on,omitempty"`
 }
 
-// Outcome is a durable terminal or uncertain result.
+// Outcome is an action result. The waiting status is transient and is not stored.
 type Outcome struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -185,6 +185,14 @@ func (r *Runner) Run(ctx context.Context, requests []Request) []Outcome {
 			dependencyIndex := positions[dependency][0]
 			execute(dependencyIndex)
 			if outcomes[dependencyIndex].Status != "succeeded" {
+				if outcomes[dependencyIndex].Status == "running" || outcomes[dependencyIndex].Status == "waiting" {
+					if existing := r.existing(ctx, request, hashes[i]); existing != nil {
+						outcomes[i] = *existing
+					} else {
+						outcomes[i] = Outcome{ID: request.ID, Name: request.Name, Status: "waiting", Reason: "dependency " + dependency + " is not complete"}
+					}
+					return
+				}
 				outcomes[i] = r.record(ctx, request, hashes[i], Outcome{
 					ID: request.ID, Name: request.Name, Status: "skipped",
 					Reason: "dependency " + dependency + " did not succeed",
@@ -276,6 +284,27 @@ func (r *Runner) runOne(ctx context.Context, request Request, hash string) Outco
 	return r.finish(ctx, request.ID, hash, result)
 }
 
+// existing reads an identity without claiming it. It lets waiting actions replay
+// durable results and report hash conflicts without creating a new journal row.
+func (r *Runner) existing(ctx context.Context, request Request, hash string) *Outcome {
+	var oldHash, status, reason string
+	err := r.db.QueryRowContext(ctx, `SELECT request_hash,status,reason FROM action_runs WHERE id=?`, request.ID).Scan(&oldHash, &status, &reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return &Outcome{ID: request.ID, Name: request.Name, Status: "uncertain", Reason: "action outcome could not be read"}
+	}
+	if oldHash != hash {
+		conflict := Outcome{ID: request.ID, Name: request.Name, Status: "rejected", Reason: "action ID reused with different request"}
+		if !r.audit(ctx, -1, request, conflict) {
+			conflict.Status, conflict.Reason = "uncertain", "identity conflict could not be audited"
+		}
+		return &conflict
+	}
+	return &Outcome{ID: request.ID, Name: request.Name, Status: status, Reason: reason}
+}
+
 // claim inserts the immutable identity before validation or authorization.
 // A matching existing identity returns its durable outcome without handler calls.
 func (r *Runner) claim(ctx context.Context, request Request, hash string) (bool, *Outcome) {
@@ -292,19 +321,7 @@ func (r *Runner) claim(ctx context.Context, request Request, hash string) (bool,
 	if inserted == 1 {
 		return true, nil
 	}
-	var oldHash, status, reason string
-	err = r.db.QueryRowContext(ctx, `SELECT request_hash,status,reason FROM action_runs WHERE id=?`, request.ID).Scan(&oldHash, &status, &reason)
-	if err != nil {
-		return false, nil
-	}
-	if oldHash != hash {
-		conflict := Outcome{ID: request.ID, Name: request.Name, Status: "rejected", Reason: "action ID reused with different request"}
-		if !r.audit(ctx, -1, request, conflict) {
-			conflict.Status, conflict.Reason = "uncertain", "identity conflict could not be audited"
-		}
-		return false, &conflict
-	}
-	return false, &Outcome{ID: request.ID, Name: request.Name, Status: status, Reason: reason}
+	return false, r.existing(ctx, request, hash)
 }
 
 func (r *Runner) record(ctx context.Context, request Request, hash string, outcome Outcome) Outcome {
