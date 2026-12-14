@@ -36,6 +36,22 @@ Encrypted database backups also contain the archive and follow the backup retent
 Export files are private and must stay outside Git. The dashboard and ordinary status endpoints do not expose archive content.
 Operator commands require local database access. There is no new network export endpoint.
 
+## Preserve evidence during a reinstall or rollback
+
+Keep the existing database volume. A new database cannot recover transcripts from delivered tasks.
+Keep the documented Minipc window at 90 days. A longer window would retain private transcripts for longer without preventing volume loss.
+Obtain a separate privacy decision before increasing retention.
+
+1. Before maintenance, record the volume identity, application version, and aggregate `evaluation-status` counts in the private operations record.
+2. Follow the [Compose](docker-compose.md) or [Kubernetes](kubernetes.md) procedure to export and verify an encrypted backup.
+3. Keep the backup outside the deployment. Keep its checksum and record the snapshot time.
+4. Before starting the replacement worker, verify the database path and volume identity. If the volume is missing, stop.
+5. If recovery is necessary, use the approved [restore procedure](operator.md#restore) with a compatible application version and snapshot.
+6. Compare aggregate counts with the snapshot baseline. Account for expiry and changes since the snapshot. Investigate unexplained differences before accepting the deployment.
+
+A restore does not renew evidence expiry. A snapshot cannot recover writes made after the snapshot.
+Matching counts alone do not prove that every record survived. Do not export transcripts for a routine deployment check.
+
 ## Collection and export
 
 The receiver polls once at startup, then every configured interval.
