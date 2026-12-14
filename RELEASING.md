@@ -70,7 +70,27 @@ The workflow checks successful CI for the exact merge commit. It examines merged
 history is the durable queue. A missing or canceled CI run blocks that candidate.
 An owner must rerun CI for its exact commit. The workflow does not skip it.
 
-Release Drafter v7.9.0 is pinned to a verified action SHA. It builds notes from
+### One-time v0.4.1 recovery
+
+The `v0.4.0` tag identifies the unpublished candidate for PR #48. Its workflow
+could not read the private draft. Keep the tag unchanged. Do not retry that
+workflow or recreate the retired draft.
+
+The owner approved a consolidated manual `v0.4.1` release through PR #95
+(`4b7aa0513a66e7b29355905f63026797e5590008`). Keep the original baseline
+`07853996fb6e1407833c16a28b2f84ca3d789ff2`. For this baseline only, the
+selector checks the published release, its asset set, the annotated tag and
+the merge on the first-parent history. Only then does it treat merges through
+PR #95 as covered. It still processes every later merge in order.
+
+Keep drafting and automatic dispatch paused until the recovery change reaches
+`main` and the owner verifies the release evidence. Check the next candidate
+in draft-only mode before enabling automatic dispatch. If verification fails,
+stop. Do not move the baseline or replace either tag.
+
+### Candidate preparation
+
+Release Drafter v7.11.0 is pinned to a verified action SHA. It builds notes from
 the selected merge's first-parent range and uses that merge as the target commit.
 The workflow freezes the draft's notes, labels, baseline, base version, pull
 request, and commit. Later merges cannot change that candidate. Only one candidate
